@@ -187,7 +187,14 @@ function seedDatabase(PDO $pdo): void {
     $delDemo = $pdo->prepare("DELETE FROM users WHERE email IN ('dr.farhan@tuf.edu.pk', 'ali.ahmad@tuf.edu.pk', 'hrabbas7744@gmail.com')");
     $delDemo->execute();
 
-    // 7. Ensure physical upload directories exist
+    // 7. Ensure project_images table exists & normalize legacy sections
+    require_once dirname(__DIR__) . '/src/Controllers/StudentController.php';
+    StudentController::ensureProjectImagesTable($pdo);
+    $pdo->exec("UPDATE student_profiles SET section = '5A' WHERE UPPER(section) = 'A'");
+    $pdo->exec("UPDATE student_profiles SET section = '5B' WHERE UPPER(section) = 'B'");
+    $pdo->exec("UPDATE student_profiles SET section = '5C' WHERE UPPER(section) = 'C'");
+
+    // 8. Ensure physical upload directories exist
     $config = require dirname(__DIR__) . '/config/config.php';
     foreach ($config['storage'] as $dir) {
         if (!is_dir($dir)) {

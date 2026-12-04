@@ -136,7 +136,7 @@ class Auth {
                     'department_code' => $sp['department_code'],
                     'degree_program' => $sp['degree_program'],
                     'semester' => (int)$sp['semester'],
-                    'section' => $sp['section'],
+                    'section' => self::normalizeSection($sp['section'] ?? '5A'),
                     'profile_picture' => $sp['profile_picture'],
                 ];
             }
@@ -189,5 +189,23 @@ class Auth {
             Response::error("Student roll number must start with year (e.g. 2023-BS-AI-025). Format: YYYY-DEGREE-MAJOR-ROLL", 422);
         }
         return $roll;
+    }
+
+    public static function normalizeSection(?string $section): string {
+        $s = strtoupper(trim((string)$section));
+        return match ($s) {
+            'A', '5A' => '5A',
+            'B', '5B' => '5B',
+            'C', '5C' => '5C',
+            default   => $s !== '' ? $s : '5A',
+        };
+    }
+
+    public static function validateSection(string $section): string {
+        $s = strtoupper(trim($section));
+        if (!in_array($s, ['A', 'B', 'C', '5A', '5B', '5C'], true)) {
+            Response::error("Please select a valid CS 5th semester section (5A, 5B, or 5C).", 422);
+        }
+        return self::normalizeSection($s);
     }
 }

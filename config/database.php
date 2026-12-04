@@ -96,8 +96,8 @@ class Database {
                 student_id TEXT NOT NULL UNIQUE,
                 department_id INTEGER NOT NULL,
                 degree_program TEXT NOT NULL,
-                semester INTEGER NOT NULL DEFAULT 8,
-                section TEXT NOT NULL DEFAULT 'A',
+                semester INTEGER NOT NULL DEFAULT 5,
+                section TEXT NOT NULL DEFAULT '5A',
                 profile_picture TEXT NULL,
                 FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
                 FOREIGN KEY (department_id) REFERENCES departments (id)
@@ -176,6 +176,18 @@ class Database {
                 uploaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE,
                 FOREIGN KEY (uploaded_by) REFERENCES users (id)
+            );
+
+            CREATE TABLE IF NOT EXISTS project_images (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER NOT NULL,
+                image_slot TEXT NOT NULL,
+                image_label TEXT NOT NULL,
+                image_url TEXT NOT NULL,
+                display_order INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE,
+                UNIQUE (project_id, image_slot)
             );
 
             CREATE TABLE IF NOT EXISTS project_reviews (

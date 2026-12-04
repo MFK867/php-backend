@@ -7,16 +7,21 @@ class FileController {
     public static function uploadTitleImage(PDO $pdo): void {
         Auth::requireAuth($pdo);
 
-        if (empty($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) {
-            Response::error("No image file provided or upload error occurred.", 400);
+        if (empty($_FILES['file'])) {
+            Response::error("No image file provided in request.", 400);
+        }
+
+        $uploadErr = $_FILES['file']['error'];
+        if ($uploadErr !== UPLOAD_ERR_OK) {
+            Response::error("Image upload error code: $uploadErr", 400);
         }
 
         $file = $_FILES['file'];
         $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-        $allowed = ['png', 'jpg', 'jpeg', 'webp'];
+        $allowed = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
 
         if (!in_array($ext, $allowed, true)) {
-            Response::error("Invalid image format. Allowed: PNG, JPG, JPEG, WEBP", 422);
+            Response::error("Invalid image format. Allowed: PNG, JPG, JPEG, WEBP, GIF", 422);
         }
 
         $config = require dirname(__DIR__, 2) . '/config/config.php';
@@ -25,6 +30,7 @@ class FileController {
         if (!is_dir($targetDir)) {
             @mkdir($targetDir, 0777, true);
         }
+        @chmod($targetDir, 0777);
 
         $filename = sprintf("img_%s_%s.%s", time(), bin2hex(random_bytes(4)), $ext);
         $targetPath = $targetDir . '/' . $filename;
@@ -33,7 +39,7 @@ class FileController {
             Response::error("Failed to save image to server storage.", 500);
         }
 
-        // Return relative URL that the frontend can display
+        // Return relative URL that the frontend resolves against API base
         $publicUrl = '/api/files/view-image/' . $filename;
 
         Response::json([
@@ -55,6 +61,7 @@ class FileController {
         $mime = match ($ext) {
             'png'  => 'image/png',
             'webp' => 'image/webp',
+            'gif'  => 'image/gif',
             default=> 'image/jpeg',
         };
 

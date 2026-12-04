@@ -4,12 +4,52 @@
 // =======================================================
 
 class StudentController {
+    private static bool $imagesTableChecked = false;
+
+    public static function ensureProjectImagesTable(PDO $pdo): void {
+        if (self::$imagesTableChecked) {
+            return;
+        }
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        if ($driver === 'sqlite') {
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS project_images (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_id INTEGER NOT NULL,
+                    image_slot TEXT NOT NULL,
+                    image_label TEXT NOT NULL,
+                    image_url TEXT NOT NULL,
+                    display_order INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE,
+                    UNIQUE (project_id, image_slot)
+                )
+            ");
+        } else {
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS `project_images` (
+                    `id` INT AUTO_INCREMENT PRIMARY KEY,
+                    `project_id` INT NOT NULL,
+                    `image_slot` VARCHAR(50) NOT NULL,
+                    `image_label` VARCHAR(100) NOT NULL,
+                    `image_url` VARCHAR(500) NOT NULL,
+                    `display_order` INT NOT NULL DEFAULT 1,
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    CONSTRAINT `fk_pi_prj` FOREIGN KEY (`project_id`) REFERENCES `projects` (`id`) ON DELETE CASCADE,
+                    UNIQUE KEY `uk_prj_slot` (`project_id`, `image_slot`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            ");
+        }
+        self::$imagesTableChecked = true;
+    }
+
     public static function formatProject(array $p, PDO $pdo): array {
         $projectId = (int)$p['id'];
+        self::ensureProjectImagesTable($pdo);
 
         // 1. Owner & Profile
         $stmtOwner = $pdo->prepare("
-            SELECT u.name, u.email, sp.student_id, sp.degree_program, d.name AS department_name
+            SELECT u.name, u.email, sp.student_id, sp.degree_program, sp.semester, sp.section, d.name AS department_name
             FROM users u
             LEFT JOIN student_profiles sp ON sp.user_id = u.id
             LEFT JOIN departments d ON d.id = sp.department_id
@@ -63,6 +103,39 @@ class StudentController {
             }
         }
 
+        // 5b. Project Gallery Images
+        $stmtImgs = $pdo->prepare("
+            SELECT id, image_slot AS slot, image_label AS label, image_url AS url, display_order
+            FROM project_images
+            WHERE project_id = ?
+            ORDER BY display_order ASC, id ASC
+        ");
+        $stmtImgs->execute([$projectId]);
+        $projectImages = $stmtImgs->fetchAll();
+
+        if (empty($projectImages) && !empty($p['title_image_url'])) {
+            $projectImages = [[
+                'id'            => null,
+                'slot'          => 'title',
+                'label'         => 'Title Image',
+                'url'           => $p['title_image_url'],
+                'display_order' => 1,
+            ]];
+        }
+
+        $titleImageUrl = $p['title_image_url'];
+        if (empty($titleImageUrl) && !empty($projectImages)) {
+            foreach ($projectImages as $img) {
+                if (($img['slot'] ?? '') === 'title' && !empty($img['url'])) {
+                    $titleImageUrl = $img['url'];
+                    break;
+                }
+            }
+            if (empty($titleImageUrl)) {
+                $titleImageUrl = $projectImages[0]['url'] ?? null;
+            }
+        }
+
         // 6. Review
         $stmtReview = $pdo->prepare("
             SELECT title_status, review_status, teacher_comments, reviewed_at
@@ -108,7 +181,8 @@ class StudentController {
             'category_id'          => (int)$p['category_id'],
             'project_type'         => $p['project_type'],
             'academic_session'     => $p['academic_session'],
-            'title_image_url'      => $p['title_image_url'],
+            'title_image_url'      => $titleImageUrl,
+            'project_images'       => $projectImages,
             'is_locked'            => (bool)$p['is_locked'],
             'created_at'           => $p['created_at'],
             'updated_at'           => $p['updated_at'],
@@ -118,8 +192,10 @@ class StudentController {
             ],
             'student_profile'      => [
                 'student_id'      => $owner['student_id'] ?? '',
-                'degree_program'  => $owner['degree_program'] ?? '',
-                'department_name' => $owner['department_name'] ?? 'Computing',
+                'degree_program'  => $owner['degree_program'] ?? 'BS Computer Science',
+                'semester'        => (int)($owner['semester'] ?? 5),
+                'section'         => Auth::normalizeSection($owner['section'] ?? '5A'),
+                'department_name' => $owner['department_name'] ?? 'Department of Computer Science',
             ],
             'category'             => $category,
             'technologies'         => $technologies,
@@ -222,6 +298,20 @@ class StudentController {
         $count = $pdo->query("SELECT COUNT(*) FROM projects")->fetchColumn();
         $code = sprintf("PRJ-%s-%03d", $year, $count + 1);
 
+        // Ensure project_images table exists BEFORE starting transaction
+        self::ensureProjectImagesTable($pdo);
+
+        // Resolve title_image_url from project_images if provided
+        $titleImgUrl = $data['title_image_url'] ?? null;
+        if (empty($titleImgUrl) && !empty($data['project_images']) && is_array($data['project_images'])) {
+            foreach ($data['project_images'] as $img) {
+                if (($img['slot'] ?? '') === 'title' && !empty($img['url'])) {
+                    $titleImgUrl = $img['url'];
+                    break;
+                }
+            }
+        }
+
         $pdo->beginTransaction();
         try {
             $stmt = $pdo->prepare("
@@ -243,7 +333,7 @@ class StudentController {
                 $catId,
                 $data['project_type'] ?? 'Semester Project',
                 $data['academic_session'] ?? 'Fall 2026',
-                $data['title_image_url'] ?? null
+                $titleImgUrl
             ]);
             $projectId = (int)$pdo->lastInsertId();
 
@@ -277,6 +367,9 @@ class StudentController {
 
             // Insert Technologies
             self::saveTechnologies($pdo, $projectId, $data);
+
+            // Insert Gallery Images (up to 4 slots)
+            self::saveProjectImages($pdo, $projectId, $data);
 
             // Create initial Project Review record
             $insReview = $pdo->prepare("
@@ -326,6 +419,19 @@ class StudentController {
             }
         }
 
+        // Ensure project_images table exists BEFORE starting transaction
+        self::ensureProjectImagesTable($pdo);
+
+        $titleImgUrl = $data['title_image_url'] ?? null;
+        if (empty($titleImgUrl) && !empty($data['project_images']) && is_array($data['project_images'])) {
+            foreach ($data['project_images'] as $img) {
+                if (($img['slot'] ?? '') === 'title' && !empty($img['url'])) {
+                    $titleImgUrl = $img['url'];
+                    break;
+                }
+            }
+        }
+
         $pdo->beginTransaction();
         try {
             $upd = $pdo->prepare("
@@ -351,12 +457,15 @@ class StudentController {
                 trim($data['objectives'] ?? $project['objectives']),
                 (int)($data['category_id'] ?? $project['category_id']),
                 trim($data['academic_session'] ?? $project['academic_session']),
-                $data['title_image_url'] ?? null,
+                $titleImgUrl,
                 $id
             ]);
 
             // Refresh technologies
             self::saveTechnologies($pdo, $id, $data);
+
+            // Refresh gallery images
+            self::saveProjectImages($pdo, $id, $data);
 
             // Refresh team members (Keep leader, replace members)
             $delMembers = $pdo->prepare("DELETE FROM project_members WHERE project_id = ? AND member_role != 'Leader'");
@@ -385,6 +494,53 @@ class StudentController {
         } catch (Exception $e) {
             $pdo->rollBack();
             Response::error("Project update failed: " . $e->getMessage(), 500);
+        }
+    }
+
+    private static function saveProjectImages(PDO $pdo, int $projectId, array $data): void {
+        $slotDefaults = [
+            'title'       => ['label' => 'Title Image', 'order' => 1],
+            'explanatory' => ['label' => 'Explanatory Diagram', 'order' => 2],
+            'interface'   => ['label' => 'Interface Preview', 'order' => 3],
+            'results'     => ['label' => 'Output & Results', 'order' => 4],
+        ];
+
+        $images = $data['project_images'] ?? null;
+        if (!is_array($images)) {
+            if (!empty($data['title_image_url'])) {
+                $images = [[
+                    'slot'  => 'title',
+                    'label' => 'Title Image',
+                    'url'   => $data['title_image_url']
+                ]];
+            } else {
+                return;
+            }
+        }
+
+        $delImgs = $pdo->prepare("DELETE FROM project_images WHERE project_id = ?");
+        $delImgs->execute([$projectId]);
+
+        $insImg = $pdo->prepare("
+            INSERT INTO project_images (project_id, image_slot, image_label, image_url, display_order)
+            VALUES (?, ?, ?, ?, ?)
+        ");
+
+        $order = 1;
+        $seenSlots = [];
+        foreach ($images as $img) {
+            $url = trim($img['url'] ?? '');
+            if ($url === '') continue;
+
+            $slot = strtolower(trim($img['slot'] ?? ('image_' . $order)));
+            if (isset($seenSlots[$slot])) continue;
+            $seenSlots[$slot] = true;
+
+            $label = trim($img['label'] ?? ($slotDefaults[$slot]['label'] ?? 'Project Image'));
+            $displayOrder = $slotDefaults[$slot]['order'] ?? $order;
+
+            $insImg->execute([$projectId, $slot, $label, $url, $displayOrder]);
+            $order++;
         }
     }
 

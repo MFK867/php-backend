@@ -44,10 +44,11 @@ class AuthController {
         $name = trim($data['name'] ?? '');
         $rawEmail = $data['email'] ?? '';
         $rawStudentId = $data['student_id'] ?? '';
+        $rawSection = $data['section'] ?? '';
         $password = $data['password'] ?? '';
 
-        if (empty($name) || empty($rawEmail) || empty($rawStudentId) || empty($password)) {
-            Response::error("All fields (Full Name, Roll Number, Email, Password) are required.", 422);
+        if (empty($name) || empty($rawEmail) || empty($rawStudentId) || empty($rawSection) || empty($password)) {
+            Response::error("All fields (Full Name, Roll Number, Section, Email, Password) are required.", 422);
         }
 
         // 1. Email format (@tuf.edu.pk)
@@ -56,12 +57,15 @@ class AuthController {
         // 2. Roll number format
         $studentId = Auth::validateRollNumber($rawStudentId);
 
-        // 3. Password length
+        // 3. Section validation (5A, 5B, 5C)
+        $section = Auth::validateSection($rawSection);
+
+        // 4. Password length
         if (strlen($password) < 8) {
             Response::error("Password must be at least 8 characters in length.", 422);
         }
 
-        // 4. Duplicate checks
+        // 5. Duplicate checks
         $checkUser = $pdo->prepare("SELECT id FROM users WHERE email = ?");
         $checkUser->execute([$email]);
         if ($checkUser->fetchColumn()) {
@@ -74,32 +78,18 @@ class AuthController {
             Response::error("A student profile with this Student ID is already registered in the system.", 409);
         }
 
-        // 5. Default Department & Degree Program resolution
+        // 6. Computer Science Department & 5th Semester defaults
         $deptId = isset($data['department_id']) && !empty($data['department_id']) ? (int)$data['department_id'] : null;
         if (!$deptId) {
-            $firstDept = $pdo->query("SELECT id FROM departments LIMIT 1")->fetchColumn();
-            $deptId = $firstDept ? (int)$firstDept : 1;
-        }
-
-        $degreeProgram = trim($data['degree_program'] ?? '');
-        if (empty($degreeProgram)) {
-            if (str_contains($studentId, 'AI')) {
-                $degreeProgram = "BS Artificial Intelligence";
-            } elseif (str_contains($studentId, 'SE')) {
-                $degreeProgram = "BS Software Engineering";
-            } elseif (str_contains($studentId, 'CS')) {
-                $degreeProgram = "BS Computer Science";
-            } elseif (str_contains($studentId, 'IT')) {
-                $degreeProgram = "BS Information Technology";
-            } elseif (str_contains($studentId, 'EE')) {
-                $degreeProgram = "BS Electrical Engineering";
-            } else {
-                $degreeProgram = "BS Computer Science";
+            $csDept = $pdo->query("SELECT id FROM departments WHERE code = 'DCS' LIMIT 1")->fetchColumn();
+            if (!$csDept) {
+                $csDept = $pdo->query("SELECT id FROM departments LIMIT 1")->fetchColumn();
             }
+            $deptId = $csDept ? (int)$csDept : 1;
         }
 
-        $semester = isset($data['semester']) ? (int)$data['semester'] : 8;
-        $section = !empty($data['section']) ? strtoupper(trim($data['section'])) : 'A';
+        $degreeProgram = trim($data['degree_program'] ?? '') ?: 'BS Computer Science';
+        $semester = isset($data['semester']) ? (int)$data['semester'] : 5;
 
         // 6. Insert User & Profile inside transaction
         $pdo->beginTransaction();

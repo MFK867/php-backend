@@ -8,6 +8,8 @@ class ShowcaseController {
         Auth::requireAuth($pdo);
 
         $search = trim($_GET['search'] ?? '');
+        $section = strtoupper(trim($_GET['section'] ?? ''));
+        $sort = strtolower(trim($_GET['sort'] ?? 'newest'));
         $deptId = isset($_GET['department_id']) && !empty($_GET['department_id']) ? (int)$_GET['department_id'] : null;
 
         $sql = "
@@ -24,21 +26,39 @@ class ShowcaseController {
                 p.project_title LIKE ? OR
                 p.submission_code LIKE ? OR
                 u.name LIKE ? OR
-                sp.student_id LIKE ?
+                sp.student_id LIKE ? OR
+                sp.section LIKE ?
             )";
             $term = "%$search%";
             $params[] = $term;
             $params[] = $term;
             $params[] = $term;
             $params[] = $term;
+            $params[] = $term;
         }
 
-        if ($deptId) {
+        if (in_array($section, ['5A', '5B', '5C', 'A', 'B', 'C'], true)) {
+            $norm = Auth::normalizeSection($section);
+            $short = substr($norm, -1); // 'A', 'B', 'C'
+            $sql .= " AND UPPER(COALESCE(sp.section, '5A')) IN (?, ?)";
+            $params[] = $norm;
+            $params[] = $short;
+        } elseif ($deptId) {
             $sql .= " AND sp.department_id = ?";
             $params[] = $deptId;
         }
 
-        $sql .= " ORDER BY p.id DESC";
+        $sectionOrderExpr = "CASE UPPER(COALESCE(sp.section, '5A')) WHEN 'A' THEN '5A' WHEN 'B' THEN '5B' WHEN 'C' THEN '5C' ELSE UPPER(COALESCE(sp.section, '5A')) END";
+
+        if ($sort === 'section_asc') {
+            $sql .= " ORDER BY $sectionOrderExpr ASC, p.id DESC";
+        } elseif ($sort === 'section_desc') {
+            $sql .= " ORDER BY $sectionOrderExpr DESC, p.id DESC";
+        } elseif ($sort === 'oldest') {
+            $sql .= " ORDER BY p.id ASC";
+        } else {
+            $sql .= " ORDER BY p.id DESC";
+        }
 
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);

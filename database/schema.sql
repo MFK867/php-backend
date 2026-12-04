@@ -12,6 +12,7 @@ DROP TABLE IF EXISTS `evaluations`;
 DROP TABLE IF EXISTS `evaluation_criteria`;
 DROP TABLE IF EXISTS `title_review_history`;
 DROP TABLE IF EXISTS `project_reviews`;
+DROP TABLE IF EXISTS `project_images`;
 DROP TABLE IF EXISTS `project_files`;
 DROP TABLE IF EXISTS `project_members`;
 DROP TABLE IF EXISTS `project_technologies`;
@@ -52,8 +53,8 @@ CREATE TABLE `student_profiles` (
   `student_id` VARCHAR(50) NOT NULL UNIQUE,
   `department_id` INT NOT NULL,
   `degree_program` VARCHAR(100) NOT NULL,
-  `semester` INT NOT NULL DEFAULT 8,
-  `section` VARCHAR(10) NOT NULL DEFAULT 'A',
+  `semester` INT NOT NULL DEFAULT 5,
+  `section` VARCHAR(10) NOT NULL DEFAULT '5A',
   `profile_picture` VARCHAR(255) NULL,
   CONSTRAINT `fk_sp_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_sp_dept` FOREIGN KEY (`department_id`) REFERENCES `departments` (`id`),
@@ -143,6 +144,19 @@ CREATE TABLE `project_files` (
   `uploaded_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT `fk_pf_prj` FOREIGN KEY (`project_id`) REFERENCES `projects` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_pf_user` FOREIGN KEY (`uploaded_by`) REFERENCES `users` (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 10b. Project Gallery Images (4 slots: Title, Explanatory, Interface Preview, Output & Results)
+CREATE TABLE `project_images` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `project_id` INT NOT NULL,
+  `image_slot` VARCHAR(50) NOT NULL,
+  `image_label` VARCHAR(100) NOT NULL,
+  `image_url` VARCHAR(500) NOT NULL,
+  `display_order` INT NOT NULL DEFAULT 1,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT `fk_pi_prj` FOREIGN KEY (`project_id`) REFERENCES `projects` (`id`) ON DELETE CASCADE,
+  UNIQUE KEY `uk_prj_slot` (`project_id`, `image_slot`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 11. Project Reviews (Title & Workflow Status)

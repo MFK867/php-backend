@@ -12,6 +12,7 @@ DROP TABLE IF EXISTS `evaluations`;
 DROP TABLE IF EXISTS `evaluation_criteria`;
 DROP TABLE IF EXISTS `title_review_history`;
 DROP TABLE IF EXISTS `project_reviews`;
+DROP TABLE IF EXISTS `project_fundings`;
 DROP TABLE IF EXISTS `project_images`;
 DROP TABLE IF EXISTS `project_files`;
 DROP TABLE IF EXISTS `project_members`;
@@ -146,7 +147,7 @@ CREATE TABLE `project_files` (
   CONSTRAINT `fk_pf_user` FOREIGN KEY (`uploaded_by`) REFERENCES `users` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 10b. Project Gallery Images (4 slots: Title, Explanatory, Interface Preview, Output & Results)
+-- 10b. Project Gallery Images (5 slots: Title, Explanatory, Interface Preview, Output & Results, Core Workflow)
 CREATE TABLE `project_images` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
   `project_id` INT NOT NULL,
@@ -157,6 +158,18 @@ CREATE TABLE `project_images` (
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT `fk_pi_prj` FOREIGN KEY (`project_id`) REFERENCES `projects` (`id`) ON DELETE CASCADE,
   UNIQUE KEY `uk_prj_slot` (`project_id`, `image_slot`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 10c. Project Funding Applications (5 entries with organization name, link, and proof screenshot)
+CREATE TABLE `project_fundings` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `project_id` INT NOT NULL,
+  `organization_name` VARCHAR(255) NOT NULL,
+  `application_url` VARCHAR(500) NOT NULL,
+  `screenshot_url` VARCHAR(500) NOT NULL,
+  `display_order` INT NOT NULL DEFAULT 1,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT `fk_pfund_prj` FOREIGN KEY (`project_id`) REFERENCES `projects` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 11. Project Reviews (Title & Workflow Status)

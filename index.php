@@ -126,11 +126,14 @@ if ($method === 'GET' && preg_match('#^/student/projects/(\d+)$#', $path, $m)) {
 if ($method === 'PUT' && preg_match('#^/student/projects/(\d+)$#', $path, $m)) {
     StudentController::updateProject($pdo, (int)$m[1]);
 }
-if ($method === 'POST' && preg_match('#^/student/projects/(\d+)/upload-srs$#', $path, $m)) {
+if ($method === 'POST' && (preg_match('#^/student/projects/(\d+)/upload-srs$#', $path, $m) || preg_match('#^/student/projects/(\d+)/upload-document$#', $path, $m))) {
     StudentController::uploadSrs($pdo, (int)$m[1]);
 }
 if ($method === 'POST' && preg_match('#^/student/projects/(\d+)/upload-code$#', $path, $m)) {
     StudentController::uploadCode($pdo, (int)$m[1]);
+}
+if ($method === 'POST' && preg_match('#^/student/projects/(\d+)/upload-video$#', $path, $m)) {
+    StudentController::uploadVideo($pdo, (int)$m[1]);
 }
 if ($method === 'GET' && preg_match('#^/student/projects/(\d+)/feedback$#', $path, $m)) {
     StudentController::getFeedback($pdo, (int)$m[1]);
@@ -140,7 +143,7 @@ if ($method === 'GET' && preg_match('#^/student/projects/(\d+)/grade$#', $path, 
 }
 
 // 4. File Routes
-if ($method === 'POST' && $path === '/files/upload-title-image') {
+if ($method === 'POST' && ($path === '/files/upload-title-image' || $path === '/files/upload-image')) {
     FileController::uploadTitleImage($pdo);
 }
 if ($method === 'GET' && (preg_match('#^/files/(\d+)/download$#', $path, $m) || preg_match('#^/files/download/(\d+)$#', $path, $m))) {

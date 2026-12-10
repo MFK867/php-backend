@@ -53,12 +53,14 @@ return [
         'srs'    => dirname(__DIR__) . '/storage/uploads/srs',
         'code'   => dirname(__DIR__) . '/storage/uploads/code',
         'images' => dirname(__DIR__) . '/storage/uploads/images',
+        'videos' => dirname(__DIR__) . '/storage/uploads/videos',
     ],
 
     // Maximum file upload sizes in bytes
     'limits' => [
-        'srs_max_bytes'  => 100 * 1024 * 1024,  // 100MB
-        'code_max_bytes' => 500 * 1024 * 1024,  // 500MB
-        'image_max_bytes'=> 15 * 1024 * 1024,   // 15MB
+        'srs_max_bytes'   => 100 * 1024 * 1024,  // 100MB
+        'code_max_bytes'  => 500 * 1024 * 1024,  // 500MB
+        'image_max_bytes' => 15 * 1024 * 1024,   // 15MB
+        'video_max_bytes' => 500 * 1024 * 1024,  // 500MB
     ],
 ];

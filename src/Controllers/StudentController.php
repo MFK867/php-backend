@@ -25,6 +25,18 @@ class StudentController {
                     UNIQUE (project_id, image_slot)
                 )
             ");
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS project_fundings (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_id INTEGER NOT NULL,
+                    organization_name TEXT NOT NULL,
+                    application_url TEXT NOT NULL,
+                    screenshot_url TEXT NOT NULL,
+                    display_order INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE
+                )
+            ");
         } else {
             $pdo->exec("
                 CREATE TABLE IF NOT EXISTS `project_images` (
@@ -37,6 +49,18 @@ class StudentController {
                     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                     CONSTRAINT `fk_pi_prj` FOREIGN KEY (`project_id`) REFERENCES `projects` (`id`) ON DELETE CASCADE,
                     UNIQUE KEY `uk_prj_slot` (`project_id`, `image_slot`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            ");
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS `project_fundings` (
+                    `id` INT AUTO_INCREMENT PRIMARY KEY,
+                    `project_id` INT NOT NULL,
+                    `organization_name` VARCHAR(255) NOT NULL,
+                    `application_url` VARCHAR(500) NOT NULL,
+                    `screenshot_url` VARCHAR(500) NOT NULL,
+                    `display_order` INT NOT NULL DEFAULT 1,
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    CONSTRAINT `fk_pfund_prj` FOREIGN KEY (`project_id`) REFERENCES `projects` (`id`) ON DELETE CASCADE
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             ");
         }
@@ -95,11 +119,14 @@ class StudentController {
 
         $srsFile = null;
         $codeFile = null;
+        $videoFile = null;
         foreach ($files as $f) {
             if ($f['file_type'] === 'srs') {
                 $srsFile = $f;
             } elseif ($f['file_type'] === 'source_code') {
                 $codeFile = $f;
+            } elseif ($f['file_type'] === 'video') {
+                $videoFile = $f;
             }
         }
 
@@ -135,6 +162,16 @@ class StudentController {
                 $titleImageUrl = $projectImages[0]['url'] ?? null;
             }
         }
+
+        // 5c. Funding Applications
+        $stmtFund = $pdo->prepare("
+            SELECT id, organization_name, application_url, screenshot_url, display_order
+            FROM project_fundings
+            WHERE project_id = ?
+            ORDER BY display_order ASC, id ASC
+        ");
+        $stmtFund->execute([$projectId]);
+        $projectFundings = $stmtFund->fetchAll();
 
         // 6. Review
         $stmtReview = $pdo->prepare("
@@ -181,30 +218,33 @@ class StudentController {
             'category_id'          => (int)$p['category_id'],
             'project_type'         => $p['project_type'],
             'academic_session'     => $p['academic_session'],
-            'title_image_url'      => $titleImageUrl,
-            'project_images'       => $projectImages,
-            'is_locked'            => (bool)$p['is_locked'],
-            'created_at'           => $p['created_at'],
-            'updated_at'           => $p['updated_at'],
-            'student_owner'        => [
+            'title_image_url'       => $titleImageUrl,
+            'project_images'        => $projectImages,
+            'project_fundings'      => $projectFundings,
+            'is_locked'             => (bool)$p['is_locked'],
+            'created_at'            => $p['created_at'],
+            'updated_at'            => $p['updated_at'],
+            'student_owner'         => [
                 'name'  => $owner['name'] ?? 'Unknown',
                 'email' => $owner['email'] ?? '',
             ],
-            'student_profile'      => [
+            'student_profile'       => [
                 'student_id'      => $owner['student_id'] ?? '',
                 'degree_program'  => $owner['degree_program'] ?? 'BS Computer Science',
                 'semester'        => (int)($owner['semester'] ?? 5),
                 'section'         => Auth::normalizeSection($owner['section'] ?? '5A'),
                 'department_name' => $owner['department_name'] ?? 'Department of Computer Science',
             ],
-            'category'             => $category,
-            'technologies'         => $technologies,
-            'team_members'         => $members,
-            'files'                => $files,
-            'srs_document_file'    => $srsFile,
-            'code_archive_file'    => $codeFile,
-            'srs_file'             => $srsFile,
-            'code_file'            => $codeFile,
+            'category'              => $category,
+            'technologies'          => $technologies,
+            'team_members'          => $members,
+            'files'                 => $files,
+            'project_document_file' => $srsFile,
+            'srs_document_file'     => $srsFile,
+            'code_archive_file'     => $codeFile,
+            'video_file'            => $videoFile,
+            'srs_file'              => $srsFile,
+            'code_file'             => $codeFile,
             'review'               => $review,
             'evaluation'           => $evaluation,
         ];
@@ -368,8 +408,11 @@ class StudentController {
             // Insert Technologies
             self::saveTechnologies($pdo, $projectId, $data);
 
-            // Insert Gallery Images (up to 4 slots)
+            // Insert Gallery Images (5 slots)
             self::saveProjectImages($pdo, $projectId, $data);
+
+            // Insert Funding Applications (5 entries)
+            self::saveProjectFundings($pdo, $projectId, $data);
 
             // Create initial Project Review record
             $insReview = $pdo->prepare("
@@ -467,6 +510,9 @@ class StudentController {
             // Refresh gallery images
             self::saveProjectImages($pdo, $id, $data);
 
+            // Refresh funding applications
+            self::saveProjectFundings($pdo, $id, $data);
+
             // Refresh team members (Keep leader, replace members)
             $delMembers = $pdo->prepare("DELETE FROM project_members WHERE project_id = ? AND member_role != 'Leader'");
             $delMembers->execute([$id]);
@@ -503,6 +549,7 @@ class StudentController {
             'explanatory' => ['label' => 'Explanatory Diagram', 'order' => 2],
             'interface'   => ['label' => 'Interface Preview', 'order' => 3],
             'results'     => ['label' => 'Output & Results', 'order' => 4],
+            'workflow'    => ['label' => 'Workflow & Testing', 'order' => 5],
         ];
 
         $images = $data['project_images'] ?? null;
@@ -540,6 +587,33 @@ class StudentController {
             $displayOrder = $slotDefaults[$slot]['order'] ?? $order;
 
             $insImg->execute([$projectId, $slot, $label, $url, $displayOrder]);
+            $order++;
+        }
+    }
+
+    private static function saveProjectFundings(PDO $pdo, int $projectId, array $data): void {
+        if (!isset($data['project_fundings']) || !is_array($data['project_fundings'])) {
+            return;
+        }
+
+        $delFund = $pdo->prepare("DELETE FROM project_fundings WHERE project_id = ?");
+        $delFund->execute([$projectId]);
+
+        $insFund = $pdo->prepare("
+            INSERT INTO project_fundings (project_id, organization_name, application_url, screenshot_url, display_order)
+            VALUES (?, ?, ?, ?, ?)
+        ");
+
+        $order = 1;
+        foreach ($data['project_fundings'] as $f) {
+            $org = trim($f['organization_name'] ?? '');
+            $url = trim($f['application_url'] ?? '');
+            $shot = trim($f['screenshot_url'] ?? '');
+            if ($org === '' || $url === '' || $shot === '') {
+                continue;
+            }
+
+            $insFund->execute([$projectId, $org, $url, $shot, $order]);
             $order++;
         }
     }
@@ -596,6 +670,11 @@ class StudentController {
         self::handleFileUpload($pdo, $id, (int)$user['id'], 'source_code', ['zip', 'rar', '7z', 'tar', 'gz']);
     }
 
+    public static function uploadVideo(PDO $pdo, int $id): void {
+        $user = Auth::requireAuth($pdo, ['student']);
+        self::handleFileUpload($pdo, $id, (int)$user['id'], 'video', ['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v']);
+    }
+
     private static function handleFileUpload(PDO $pdo, int $projectId, int $userId, string $fileType, array $allowedExts): void {
         $stmt = $pdo->prepare("SELECT * FROM projects WHERE id = ? AND student_owner_id = ?");
         $stmt->execute([$projectId, $userId]);
@@ -636,7 +715,11 @@ class StudentController {
         }
 
         $config = require dirname(__DIR__, 2) . '/config/config.php';
-        $targetDir = $fileType === 'srs' ? $config['storage']['srs'] : $config['storage']['code'];
+        $targetDir = match ($fileType) {
+            'srs'   => $config['storage']['srs'],
+            'video' => $config['storage']['videos'],
+            default => $config['storage']['code'],
+        };
 
         if (!is_dir($targetDir)) {
             @mkdir($targetDir, 0777, true);

@@ -190,6 +190,17 @@ class Database {
                 UNIQUE (project_id, image_slot)
             );
 
+            CREATE TABLE IF NOT EXISTS project_fundings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_id INTEGER NOT NULL,
+                organization_name TEXT NOT NULL,
+                application_url TEXT NOT NULL,
+                screenshot_url TEXT NOT NULL,
+                display_order INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (project_id) REFERENCES projects (id) ON DELETE CASCADE
+            );
+
             CREATE TABLE IF NOT EXISTS project_reviews (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 project_id INTEGER NOT NULL UNIQUE,

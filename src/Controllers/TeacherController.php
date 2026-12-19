@@ -425,4 +425,85 @@ class TeacherController {
         ");
         Response::json($stmt->fetchAll());
     }
+
+    public static function clearDatabase(PDO $pdo): void {
+        Auth::requireAuth($pdo, ['admin']);
+
+        StudentController::ensureProjectImagesTable($pdo);
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+
+        try {
+            if ($driver === 'mysql') {
+                $pdo->exec("SET FOREIGN_KEY_CHECKS = 0");
+            } else {
+                $pdo->exec("PRAGMA foreign_keys = OFF");
+            }
+
+            $tablesToClear = [
+                'audit_logs',
+                'notifications',
+                'evaluation_scores',
+                'evaluations',
+                'title_review_history',
+                'project_reviews',
+                'project_fundings',
+                'project_images',
+                'project_files',
+                'project_members',
+                'project_technologies',
+                'projects',
+                'student_profiles',
+            ];
+
+            foreach ($tablesToClear as $tbl) {
+                try {
+                    if ($driver === 'mysql') {
+                        $pdo->exec("TRUNCATE TABLE `$tbl`");
+                    } else {
+                        $pdo->exec("DELETE FROM $tbl");
+                    }
+                } catch (Exception $ignore) {
+                    // Ignore missing optional tables
+                }
+            }
+
+            // Delete all non-admin users (students, demo accounts) while keeping admins
+            $pdo->exec("DELETE FROM users WHERE role != 'admin'");
+
+            if ($driver === 'mysql') {
+                $pdo->exec("SET FOREIGN_KEY_CHECKS = 1");
+            } else {
+                $pdo->exec("PRAGMA foreign_keys = ON");
+            }
+
+            // Clean physical uploaded files (keep .gitkeep)
+            $config = require dirname(__DIR__, 2) . '/config/config.php';
+            foreach (['srs', 'code', 'images', 'videos'] as $bucket) {
+                $dir = $config['storage'][$bucket] ?? null;
+                if ($dir && is_dir($dir)) {
+                    foreach (glob($dir . '/*') as $filePath) {
+                        if (is_file($filePath) && basename($filePath) !== '.gitkeep') {
+                            @unlink($filePath);
+                        }
+                    }
+                }
+            }
+
+            $prjCount = (int)$pdo->query("SELECT COUNT(*) FROM projects")->fetchColumn();
+            $studCount = (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role != 'admin'")->fetchColumn();
+            $admCount = (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role = 'admin'")->fetchColumn();
+
+            Response::json([
+                'message'  => 'Database and uploaded storage cleared cleanly.',
+                'projects' => $prjCount,
+                'students' => $studCount,
+                'admins'   => $admCount,
+            ]);
+        } catch (Exception $e) {
+            if ($driver === 'mysql') {
+                @$pdo->exec("SET FOREIGN_KEY_CHECKS = 1");
+            }
+            Response::error("Failed to clear database: " . $e->getMessage(), 500);
+        }
+    }
 }

@@ -181,6 +181,9 @@ if ($method === 'POST' && preg_match('#^/teacher/projects/(\d+)/evaluate$#', $pa
 if ($method === 'GET' && $path === '/teacher/students') {
     TeacherController::getStudents($pdo);
 }
+if ($method === 'POST' && $path === '/admin/reset-database') {
+    TeacherController::clearDatabase($pdo);
+}
 
 // 6. Showcase Directory Routes
 if ($method === 'GET' && $path === '/showcase/projects') {

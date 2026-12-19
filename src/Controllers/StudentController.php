@@ -241,14 +241,33 @@ class StudentController {
         $stmtFund->execute([$projectId]);
         $projectFundings = $stmtFund->fetchAll();
 
-        // 6. Review
+        // 6. Review & Supervisor Comments
         $stmtReview = $pdo->prepare("
-            SELECT title_status, review_status, teacher_comments, reviewed_at
-            FROM project_reviews
-            WHERE project_id = ?
+            SELECT pr.title_status, pr.review_status, pr.teacher_comments, pr.reviewed_at,
+                   u.name AS reviewer_name
+            FROM project_reviews pr
+            LEFT JOIN users u ON u.id = pr.teacher_id
+            WHERE pr.project_id = ?
         ");
         $stmtReview->execute([$projectId]);
         $review = $stmtReview->fetch() ?: null;
+
+        if ($review) {
+            try {
+                $stmtTitleHist = $pdo->prepare("
+                    SELECT reason, reviewed_at
+                    FROM title_review_history
+                    WHERE project_id = ?
+                    ORDER BY id DESC
+                    LIMIT 1
+                ");
+                $stmtTitleHist->execute([$projectId]);
+                $latestTitle = $stmtTitleHist->fetch();
+                $review['title_comments'] = $latestTitle ? ($latestTitle['reason'] ?? null) : null;
+            } catch (\Throwable $e) {
+                $review['title_comments'] = null;
+            }
+        }
 
         // 7. Evaluation & Rubric Scores
         $stmtEval = $pdo->prepare("

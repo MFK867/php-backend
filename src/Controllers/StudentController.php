@@ -64,7 +64,75 @@ class StudentController {
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             ");
         }
+
+        // Non-destructive column & rubric migrations (preserve all existing data)
+        try {
+            $pdo->query("SELECT cgpa FROM student_profiles LIMIT 1");
+        } catch (Exception $e) {
+            if ($driver === 'sqlite') {
+                $pdo->exec("ALTER TABLE student_profiles ADD COLUMN cgpa REAL NULL");
+            } else {
+                $pdo->exec("ALTER TABLE student_profiles ADD COLUMN `cgpa` DECIMAL(3,2) NULL AFTER `section`");
+            }
+        }
+
+        try {
+            $pdo->query("SELECT working_image_url FROM projects LIMIT 1");
+        } catch (Exception $e) {
+            if ($driver === 'sqlite') {
+                $pdo->exec("ALTER TABLE projects ADD COLUMN working_image_url TEXT NULL");
+            } else {
+                $pdo->exec("ALTER TABLE projects ADD COLUMN `working_image_url` VARCHAR(500) NULL AFTER `title_image_url`");
+            }
+        }
+
+        try {
+            $pdo->query("SELECT is_active FROM evaluation_criteria LIMIT 1");
+        } catch (Exception $e) {
+            if ($driver === 'sqlite') {
+                $pdo->exec("ALTER TABLE evaluation_criteria ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1");
+            } else {
+                $pdo->exec("ALTER TABLE evaluation_criteria ADD COLUMN `is_active` TINYINT(1) NOT NULL DEFAULT 1");
+            }
+        }
+
+        // Ensure active 50-mark rubric exists without removing existing scores
+        self::syncFiftyMarkRubric($pdo);
+
         self::$imagesTableChecked = true;
+    }
+
+    public static function syncFiftyMarkRubric(PDO $pdo): void {
+        $rubric50 = [
+            ['name' => 'Carousel (5 Images)', 'maximum_marks' => 5.0, 'description' => 'Visual clarity and completeness of the 5 project carousel slides.', 'display_order' => 1],
+            ['name' => 'AI / Explanatory Video', 'maximum_marks' => 5.0, 'description' => '2-3 minute explanatory video covering problem, architecture, and demo.', 'display_order' => 2],
+            ['name' => 'Documentation', 'maximum_marks' => 5.0, 'description' => 'Project documentation completeness, formatting, and technical clarity.', 'display_order' => 3],
+            ['name' => 'Funding', 'maximum_marks' => 10.0, 'description' => 'Funding applications with verified organization names, links, and screenshots.', 'display_order' => 4],
+            ['name' => 'Project - UI', 'maximum_marks' => 5.0, 'description' => 'User interface polish, responsiveness, and usability.', 'display_order' => 5],
+            ['name' => 'Project - Mapping', 'maximum_marks' => 10.0, 'description' => 'System mapping, data modeling, and requirement-to-feature alignment.', 'display_order' => 6],
+            ['name' => 'Project - Completion', 'maximum_marks' => 10.0, 'description' => 'Overall functional completion, reliability, and end-to-end execution.', 'display_order' => 7],
+        ];
+
+        $activeNames = array_column($rubric50, 'name');
+        $placeholders = implode(',', array_fill(0, count($activeNames), '?'));
+
+        // Deactivate legacy criteria (e.g. old 100-mark rows) without breaking foreign keys
+        $deactStmt = $pdo->prepare("UPDATE evaluation_criteria SET is_active = 0 WHERE name NOT IN ($placeholders)");
+        $deactStmt->execute($activeNames);
+
+        $checkStmt = $pdo->prepare("SELECT id FROM evaluation_criteria WHERE name = ?");
+        $updStmt = $pdo->prepare("UPDATE evaluation_criteria SET maximum_marks = ?, description = ?, display_order = ?, is_active = 1 WHERE id = ?");
+        $insStmt = $pdo->prepare("INSERT INTO evaluation_criteria (name, maximum_marks, description, display_order, is_active) VALUES (?, ?, ?, ?, 1)");
+
+        foreach ($rubric50 as $item) {
+            $checkStmt->execute([$item['name']]);
+            $id = $checkStmt->fetchColumn();
+            if ($id) {
+                $updStmt->execute([$item['maximum_marks'], $item['description'], $item['display_order'], (int)$id]);
+            } else {
+                $insStmt->execute([$item['name'], $item['maximum_marks'], $item['description'], $item['display_order']]);
+            }
+        }
     }
 
     public static function formatProject(array $p, PDO $pdo): array {
@@ -73,7 +141,7 @@ class StudentController {
 
         // 1. Owner & Profile
         $stmtOwner = $pdo->prepare("
-            SELECT u.name, u.email, sp.student_id, sp.degree_program, sp.semester, sp.section, d.name AS department_name
+            SELECT u.name, u.email, sp.student_id, sp.degree_program, sp.semester, sp.section, sp.cgpa, d.name AS department_name
             FROM users u
             LEFT JOIN student_profiles sp ON sp.user_id = u.id
             LEFT JOIN departments d ON d.id = sp.department_id
@@ -219,6 +287,7 @@ class StudentController {
             'project_type'         => $p['project_type'],
             'academic_session'     => $p['academic_session'],
             'title_image_url'       => $titleImageUrl,
+            'working_image_url'     => $p['working_image_url'] ?? null,
             'project_images'        => $projectImages,
             'project_fundings'      => $projectFundings,
             'is_locked'             => (bool)$p['is_locked'],
@@ -233,6 +302,7 @@ class StudentController {
                 'degree_program'  => $owner['degree_program'] ?? 'BS Computer Science',
                 'semester'        => (int)($owner['semester'] ?? 5),
                 'section'         => Auth::normalizeSection($owner['section'] ?? '5A'),
+                'cgpa'            => isset($owner['cgpa']) && $owner['cgpa'] !== null ? (float)$owner['cgpa'] : null,
                 'department_name' => $owner['department_name'] ?? 'Department of Computer Science',
             ],
             'category'              => $category,
@@ -243,6 +313,7 @@ class StudentController {
             'srs_document_file'     => $srsFile,
             'code_archive_file'     => $codeFile,
             'video_file'            => $videoFile,
+            'video_url'             => $videoFile ? ('/api/files/view-video/' . (int)$videoFile['id']) : null,
             'srs_file'              => $srsFile,
             'code_file'             => $codeFile,
             'review'               => $review,
@@ -345,12 +416,13 @@ class StudentController {
         $titleImgUrl = $data['title_image_url'] ?? null;
         if (empty($titleImgUrl) && !empty($data['project_images']) && is_array($data['project_images'])) {
             foreach ($data['project_images'] as $img) {
-                if (($img['slot'] ?? '') === 'title' && !empty($img['url'])) {
+                if (!empty($img['url'])) {
                     $titleImgUrl = $img['url'];
                     break;
                 }
             }
         }
+        $workingImgUrl = $data['working_image_url'] ?? null;
 
         $pdo->beginTransaction();
         try {
@@ -358,8 +430,8 @@ class StudentController {
                 INSERT INTO projects (
                     submission_code, student_owner_id, project_title, short_description,
                     detailed_description, problem_statement, proposed_solution, objectives,
-                    category_id, project_type, academic_session, title_image_url
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    category_id, project_type, academic_session, title_image_url, working_image_url
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ");
             $stmt->execute([
                 $code,
@@ -373,7 +445,8 @@ class StudentController {
                 $catId,
                 $data['project_type'] ?? 'Semester Project',
                 $data['academic_session'] ?? 'Fall 2026',
-                $titleImgUrl
+                $titleImgUrl,
+                $workingImgUrl
             ]);
             $projectId = (int)$pdo->lastInsertId();
 
@@ -468,12 +541,13 @@ class StudentController {
         $titleImgUrl = $data['title_image_url'] ?? null;
         if (empty($titleImgUrl) && !empty($data['project_images']) && is_array($data['project_images'])) {
             foreach ($data['project_images'] as $img) {
-                if (($img['slot'] ?? '') === 'title' && !empty($img['url'])) {
+                if (!empty($img['url'])) {
                     $titleImgUrl = $img['url'];
                     break;
                 }
             }
         }
+        $workingImgUrl = $data['working_image_url'] ?? null;
 
         $pdo->beginTransaction();
         try {
@@ -488,6 +562,7 @@ class StudentController {
                     category_id = ?,
                     academic_session = ?,
                     title_image_url = COALESCE(?, title_image_url),
+                    working_image_url = COALESCE(?, working_image_url),
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
             ");
@@ -501,6 +576,7 @@ class StudentController {
                 (int)($data['category_id'] ?? $project['category_id']),
                 trim($data['academic_session'] ?? $project['academic_session']),
                 $titleImgUrl,
+                $workingImgUrl,
                 $id
             ]);
 
@@ -545,6 +621,11 @@ class StudentController {
 
     private static function saveProjectImages(PDO $pdo, int $projectId, array $data): void {
         $slotDefaults = [
+            'slide_1'     => ['label' => 'Carousel Image 1', 'order' => 1],
+            'slide_2'     => ['label' => 'Carousel Image 2', 'order' => 2],
+            'slide_3'     => ['label' => 'Carousel Image 3', 'order' => 3],
+            'slide_4'     => ['label' => 'Carousel Image 4', 'order' => 4],
+            'slide_5'     => ['label' => 'Carousel Image 5', 'order' => 5],
             'title'       => ['label' => 'Title Image', 'order' => 1],
             'explanatory' => ['label' => 'Explanatory Diagram', 'order' => 2],
             'interface'   => ['label' => 'Interface Preview', 'order' => 3],

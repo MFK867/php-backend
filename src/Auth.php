@@ -137,6 +137,7 @@ class Auth {
                     'degree_program' => $sp['degree_program'],
                     'semester' => (int)$sp['semester'],
                     'section' => self::normalizeSection($sp['section'] ?? '5A'),
+                    'cgpa' => isset($sp['cgpa']) && $sp['cgpa'] !== null ? (float)$sp['cgpa'] : null,
                     'profile_picture' => $sp['profile_picture'],
                 ];
             }

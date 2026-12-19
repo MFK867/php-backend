@@ -45,11 +45,17 @@ class AuthController {
         $rawEmail = $data['email'] ?? '';
         $rawStudentId = $data['student_id'] ?? '';
         $rawSection = $data['section'] ?? '';
+        $rawCgpa = $data['cgpa'] ?? null;
         $password = $data['password'] ?? '';
 
-        if (empty($name) || empty($rawEmail) || empty($rawStudentId) || empty($rawSection) || empty($password)) {
-            Response::error("All fields (Full Name, Roll Number, Section, Email, Password) are required.", 422);
+        if (empty($name) || empty($rawEmail) || empty($rawStudentId) || empty($rawSection) || $rawCgpa === null || $rawCgpa === '' || empty($password)) {
+            Response::error("All fields (Full Name, Roll Number, CGPA, Section, Email, Password) are required.", 422);
         }
+
+        if (!is_numeric($rawCgpa) || (float)$rawCgpa < 0 || (float)$rawCgpa > 4.0) {
+            Response::error("Please provide a valid CGPA between 0.00 and 4.00.", 422);
+        }
+        $cgpa = round((float)$rawCgpa, 2);
 
         // 1. Email format (@tuf.edu.pk)
         $email = Auth::validateStudentEmail($rawEmail);
@@ -78,6 +84,10 @@ class AuthController {
             Response::error("A student profile with this Student ID is already registered in the system.", 409);
         }
 
+        // Ensure cgpa column exists cleanly (non-destructive)
+        require_once __DIR__ . '/StudentController.php';
+        StudentController::ensureProjectImagesTable($pdo);
+
         // 6. Computer Science Department & 5th Semester defaults
         $deptId = isset($data['department_id']) && !empty($data['department_id']) ? (int)$data['department_id'] : null;
         if (!$deptId) {
@@ -91,7 +101,7 @@ class AuthController {
         $degreeProgram = trim($data['degree_program'] ?? '') ?: 'BS Computer Science';
         $semester = isset($data['semester']) ? (int)$data['semester'] : 5;
 
-        // 6. Insert User & Profile inside transaction
+        // 7. Insert User & Profile inside transaction
         $pdo->beginTransaction();
         try {
             $insUser = $pdo->prepare("
@@ -106,8 +116,8 @@ class AuthController {
             $userId = (int)$pdo->lastInsertId();
 
             $insProfile = $pdo->prepare("
-                INSERT INTO student_profiles (user_id, student_id, department_id, degree_program, semester, section)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO student_profiles (user_id, student_id, department_id, degree_program, semester, section, cgpa)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
             ");
             $insProfile->execute([
                 $userId,
@@ -115,7 +125,8 @@ class AuthController {
                 $deptId,
                 $degreeProgram,
                 $semester,
-                $section
+                $section,
+                $cgpa
             ]);
 
             // Welcome Notification

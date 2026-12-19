@@ -1,16 +1,34 @@
 <?php
 // =======================================================
-// Project Directory & Showcase Controller
+// Public Project Directory & Showcase Controller
+// Accessible without authentication on Homepage
 // =======================================================
 
 class ShowcaseController {
-    public static function getProjects(PDO $pdo): void {
-        Auth::requireAuth($pdo);
+    private static function formatPublicProject(array $full): array {
+        return [
+            'id'              => $full['id'],
+            'project_title'   => $full['project_title'],
+            'short_description' => $full['short_description'],
+            'title_image_url' => $full['title_image_url'],
+            'project_images'  => array_slice($full['project_images'] ?? [], 0, 5),
+            'video_url'       => $full['video_url'] ?? null,
+            'video_file'      => $full['video_file'] ? [
+                'id'                => $full['video_file']['id'],
+                'original_filename' => $full['video_file']['original_filename'],
+                'mime_type'         => $full['video_file']['mime_type'],
+            ] : null,
+            'student_profile' => [
+                'section' => $full['student_profile']['section'] ?? '5A',
+            ],
+            'created_at'      => $full['created_at'],
+        ];
+    }
 
+    public static function getProjects(PDO $pdo): void {
         $search = trim($_GET['search'] ?? '');
         $section = strtoupper(trim($_GET['section'] ?? ''));
-        $sort = strtolower(trim($_GET['sort'] ?? 'newest'));
-        $deptId = isset($_GET['department_id']) && !empty($_GET['department_id']) ? (int)$_GET['department_id'] : null;
+        $sort = strtolower(trim($_GET['sort'] ?? 'section_asc'));
 
         $sql = "
             SELECT p.*
@@ -24,14 +42,10 @@ class ShowcaseController {
         if ($search !== '') {
             $sql .= " AND (
                 p.project_title LIKE ? OR
-                p.submission_code LIKE ? OR
-                u.name LIKE ? OR
-                sp.student_id LIKE ? OR
+                p.short_description LIKE ? OR
                 sp.section LIKE ?
             )";
             $term = "%$search%";
-            $params[] = $term;
-            $params[] = $term;
             $params[] = $term;
             $params[] = $term;
             $params[] = $term;
@@ -39,25 +53,22 @@ class ShowcaseController {
 
         if (in_array($section, ['5A', '5B', '5C', 'A', 'B', 'C'], true)) {
             $norm = Auth::normalizeSection($section);
-            $short = substr($norm, -1); // 'A', 'B', 'C'
+            $short = substr($norm, -1);
             $sql .= " AND UPPER(COALESCE(sp.section, '5A')) IN (?, ?)";
             $params[] = $norm;
             $params[] = $short;
-        } elseif ($deptId) {
-            $sql .= " AND sp.department_id = ?";
-            $params[] = $deptId;
         }
 
         $sectionOrderExpr = "CASE UPPER(COALESCE(sp.section, '5A')) WHEN 'A' THEN '5A' WHEN 'B' THEN '5B' WHEN 'C' THEN '5C' ELSE UPPER(COALESCE(sp.section, '5A')) END";
 
-        if ($sort === 'section_asc') {
-            $sql .= " ORDER BY $sectionOrderExpr ASC, p.id DESC";
-        } elseif ($sort === 'section_desc') {
+        if ($sort === 'section_desc') {
             $sql .= " ORDER BY $sectionOrderExpr DESC, p.id DESC";
         } elseif ($sort === 'oldest') {
             $sql .= " ORDER BY p.id ASC";
-        } else {
+        } elseif ($sort === 'newest') {
             $sql .= " ORDER BY p.id DESC";
+        } else {
+            $sql .= " ORDER BY $sectionOrderExpr ASC, p.id DESC";
         }
 
         $stmt = $pdo->prepare($sql);
@@ -66,15 +77,14 @@ class ShowcaseController {
 
         $result = [];
         foreach ($projects as $p) {
-            $result[] = StudentController::formatProject($p, $pdo);
+            $full = StudentController::formatProject($p, $pdo);
+            $result[] = self::formatPublicProject($full);
         }
 
         Response::json($result);
     }
 
     public static function getProjectDetail(PDO $pdo, int $id): void {
-        Auth::requireAuth($pdo);
-
         $stmt = $pdo->prepare("SELECT * FROM projects WHERE id = ?");
         $stmt->execute([$id]);
         $project = $stmt->fetch();
@@ -83,6 +93,7 @@ class ShowcaseController {
             Response::notFound("Showcase project not found.");
         }
 
-        Response::json(StudentController::formatProject($project, $pdo));
+        $full = StudentController::formatProject($project, $pdo);
+        Response::json(self::formatPublicProject($full));
     }
 }

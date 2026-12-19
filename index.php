@@ -152,6 +152,9 @@ if ($method === 'GET' && (preg_match('#^/files/(\d+)/download$#', $path, $m) || 
 if ($method === 'GET' && preg_match('#^/files/view-image/([^/]+)$#', $path, $m)) {
     FileController::viewImage($m[1]);
 }
+if ($method === 'GET' && preg_match('#^/files/view-video/(\d+)$#', $path, $m)) {
+    FileController::viewVideo($pdo, (int)$m[1]);
+}
 
 // 5. Teacher / Admin Routes
 if ($method === 'GET' && $path === '/teacher/dashboard') {

@@ -98,6 +98,7 @@ class Database {
                 degree_program TEXT NOT NULL,
                 semester INTEGER NOT NULL DEFAULT 5,
                 section TEXT NOT NULL DEFAULT '5A',
+                cgpa REAL NULL,
                 profile_picture TEXT NULL,
                 FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
                 FOREIGN KEY (department_id) REFERENCES departments (id)
@@ -138,6 +139,7 @@ class Database {
                 project_type TEXT NOT NULL DEFAULT 'Semester Project',
                 academic_session TEXT NOT NULL DEFAULT 'Fall 2026',
                 title_image_url TEXT NULL,
+                working_image_url TEXT NULL,
                 is_locked INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -232,7 +234,8 @@ class Database {
                 name TEXT NOT NULL UNIQUE,
                 maximum_marks REAL NOT NULL,
                 description TEXT NULL,
-                display_order INTEGER NOT NULL DEFAULT 1
+                display_order INTEGER NOT NULL DEFAULT 1,
+                is_active INTEGER NOT NULL DEFAULT 1
             );
 
             CREATE TABLE IF NOT EXISTS evaluations (

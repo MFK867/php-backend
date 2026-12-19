@@ -211,25 +211,51 @@ class TeacherController {
         }
 
         $data = json_decode(file_get_contents('php://input'), true) ?? [];
-        $status = trim($data['review_status'] ?? 'Under Review');
+        $status = trim($data['review_status'] ?? 'In-Review');
         $comments = trim($data['comments'] ?? '');
 
-        $upd = $pdo->prepare("
-            UPDATE project_reviews SET
-                teacher_id = ?,
-                review_status = ?,
-                teacher_comments = ?,
-                reviewed_at = CURRENT_TIMESTAMP
-            WHERE project_id = ?
-        ");
-        $upd->execute([$teacherId, $status, $comments, $id]);
+        $check = $pdo->prepare("SELECT id FROM project_reviews WHERE project_id = ?");
+        $check->execute([$id]);
+        if ($check->fetchColumn()) {
+            $upd = $pdo->prepare("
+                UPDATE project_reviews SET
+                    teacher_id = ?,
+                    review_status = ?,
+                    teacher_comments = ?,
+                    reviewed_at = CURRENT_TIMESTAMP
+                WHERE project_id = ?
+            ");
+            $upd->execute([$teacherId, $status, $comments, $id]);
+        } else {
+            $ins = $pdo->prepare("
+                INSERT INTO project_reviews (project_id, teacher_id, title_status, review_status, teacher_comments, reviewed_at)
+                VALUES (?, ?, 'Pending Approval', ?, ?, CURRENT_TIMESTAMP)
+            ");
+            $ins->execute([$id, $teacherId, $status, $comments]);
+        }
 
-        Response::json(['message' => "Review workflow status updated to '$status'."]);
+        // Notify student
+        $notif = $pdo->prepare("
+            INSERT INTO notifications (user_id, title, message, notification_type, related_project_id)
+            VALUES (?, ?, ?, 'review_status', ?)
+        ");
+        $msgText = $comments !== ''
+            ? "Your project status is now '$status'. Admin comment: $comments"
+            : "Your project status has been updated to '$status'.";
+        $notif->execute([
+            (int)$project['student_owner_id'],
+            "Project Status: $status",
+            $msgText,
+            $id
+        ]);
+
+        Response::json(['message' => "Review status updated to '$status'."]);
     }
 
     public static function getEvaluationCriteria(PDO $pdo): void {
         Auth::requireAuth($pdo);
-        $stmt = $pdo->query("SELECT * FROM evaluation_criteria ORDER BY display_order ASC");
+        StudentController::ensureProjectImagesTable($pdo);
+        $stmt = $pdo->query("SELECT * FROM evaluation_criteria WHERE is_active = 1 ORDER BY display_order ASC");
         Response::json($stmt->fetchAll());
     }
 
@@ -250,8 +276,10 @@ class TeacherController {
         $feedback = trim($data['overall_feedback'] ?? '');
         $publish = (bool)($data['publish'] ?? false);
 
-        // Fetch criteria map for max marks
-        $critStmt = $pdo->query("SELECT id, maximum_marks FROM evaluation_criteria");
+        StudentController::ensureProjectImagesTable($pdo);
+
+        // Fetch active 50-mark criteria map for max marks
+        $critStmt = $pdo->query("SELECT id, maximum_marks FROM evaluation_criteria WHERE is_active = 1");
         $critMap = [];
         $maxTotal = 0.0;
         foreach ($critStmt->fetchAll() as $row) {
@@ -363,7 +391,7 @@ class TeacherController {
                 ");
                 $notif->execute([
                     (int)$project['student_owner_id'],
-                    "Your capstone has been evaluated: $totalMarks/100 marks (Grade: $grade).",
+                    "Your capstone has been evaluated: $totalMarks/$maxTotal marks (Grade: $grade).",
                     $id
                 ]);
             }
@@ -388,7 +416,7 @@ class TeacherController {
         Auth::requireAuth($pdo, ['teacher', 'admin']);
 
         $stmt = $pdo->query("
-            SELECT u.id, u.name, u.email, sp.student_id, sp.degree_program, sp.semester, sp.section, d.name AS department_name
+            SELECT u.id, u.name, u.email, sp.student_id, sp.degree_program, sp.semester, sp.section, sp.cgpa, d.name AS department_name
             FROM users u
             JOIN student_profiles sp ON sp.user_id = u.id
             LEFT JOIN departments d ON d.id = sp.department_id

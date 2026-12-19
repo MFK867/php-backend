@@ -56,6 +56,7 @@ CREATE TABLE `student_profiles` (
   `degree_program` VARCHAR(100) NOT NULL,
   `semester` INT NOT NULL DEFAULT 5,
   `section` VARCHAR(10) NOT NULL DEFAULT '5A',
+  `cgpa` DECIMAL(3,2) NULL,
   `profile_picture` VARCHAR(255) NULL,
   CONSTRAINT `fk_sp_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_sp_dept` FOREIGN KEY (`department_id`) REFERENCES `departments` (`id`),
@@ -101,6 +102,7 @@ CREATE TABLE `projects` (
   `project_type` VARCHAR(50) NOT NULL DEFAULT 'Semester Project',
   `academic_session` VARCHAR(50) NOT NULL DEFAULT 'Fall 2026',
   `title_image_url` VARCHAR(500) NULL,
+  `working_image_url` VARCHAR(500) NULL,
   `is_locked` TINYINT(1) NOT NULL DEFAULT 0,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -200,13 +202,14 @@ CREATE TABLE `title_review_history` (
   CONSTRAINT `fk_trh_teacher` FOREIGN KEY (`teacher_id`) REFERENCES `users` (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 13. Evaluation Rubric Criteria (100-mark rubric)
+-- 13. Evaluation Rubric Criteria (50-mark rubric)
 CREATE TABLE `evaluation_criteria` (
   `id` INT AUTO_INCREMENT PRIMARY KEY,
   `name` VARCHAR(100) NOT NULL UNIQUE,
   `maximum_marks` DECIMAL(5,2) NOT NULL,
   `description` TEXT NULL,
-  `display_order` INT NOT NULL DEFAULT 1
+  `display_order` INT NOT NULL DEFAULT 1,
+  `is_active` TINYINT(1) NOT NULL DEFAULT 1
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 14. Project Evaluations

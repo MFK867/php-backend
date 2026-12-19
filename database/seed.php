@@ -125,27 +125,9 @@ function seedDatabase(PDO $pdo): void {
         }
     }
 
-    // 4. Evaluation Criteria (Default 100-Mark Rubric)
-    $rubric = [
-        ['name' => 'Problem Identification', 'maximum_marks' => 10.0, 'description' => 'Clarity and academic validity of problem definition.', 'display_order' => 1],
-        ['name' => 'SRS Documentation', 'maximum_marks' => 15.0, 'description' => 'Completeness, formatting, IEEE standards, and requirements.', 'display_order' => 2],
-        ['name' => 'System Design & Architecture', 'maximum_marks' => 15.0, 'description' => 'UML diagrams, database schema, design patterns, and modularity.', 'display_order' => 3],
-        ['name' => 'Implementation', 'maximum_marks' => 25.0, 'description' => 'Completeness of core software logic, backend API, and features.', 'display_order' => 4],
-        ['name' => 'Code Quality', 'maximum_marks' => 10.0, 'description' => 'Clean code standards, naming conventions, comments, and structure.', 'display_order' => 5],
-        ['name' => 'Functionality', 'maximum_marks' => 15.0, 'description' => 'Robust operational reliability, lack of critical defects.', 'display_order' => 6],
-        ['name' => 'Innovation & Creativity', 'maximum_marks' => 5.0, 'description' => 'Uniqueness, real-world utility, and creative approach.', 'display_order' => 7],
-        ['name' => 'Presentation / Demonstration', 'maximum_marks' => 5.0, 'description' => 'Professional demonstration, technical defense, and Q&A.', 'display_order' => 8],
-    ];
-
-    $critStmt = $pdo->prepare("SELECT id FROM evaluation_criteria WHERE name = ?");
-    $insertCrit = $pdo->prepare("INSERT INTO evaluation_criteria (name, maximum_marks, description, display_order) VALUES (?, ?, ?, ?)");
-
-    foreach ($rubric as $r) {
-        $critStmt->execute([$r['name']]);
-        if (!$critStmt->fetchColumn()) {
-            $insertCrit->execute([$r['name'], $r['maximum_marks'], $r['description'], $r['display_order']]);
-        }
-    }
+    // 4. Evaluation Criteria (50-Mark Rubric synced non-destructively)
+    require_once dirname(__DIR__) . '/src/Controllers/StudentController.php';
+    StudentController::ensureProjectImagesTable($pdo);
 
     // 5. Dedicated Administrator Accounts
     $admins = [
@@ -187,9 +169,7 @@ function seedDatabase(PDO $pdo): void {
     $delDemo = $pdo->prepare("DELETE FROM users WHERE email IN ('dr.farhan@tuf.edu.pk', 'ali.ahmad@tuf.edu.pk', 'hrabbas7744@gmail.com')");
     $delDemo->execute();
 
-    // 7. Ensure project_images table exists & normalize legacy sections
-    require_once dirname(__DIR__) . '/src/Controllers/StudentController.php';
-    StudentController::ensureProjectImagesTable($pdo);
+    // 7. Normalize legacy sections
     $pdo->exec("UPDATE student_profiles SET section = '5A' WHERE UPPER(section) = 'A'");
     $pdo->exec("UPDATE student_profiles SET section = '5B' WHERE UPPER(section) = 'B'");
     $pdo->exec("UPDATE student_profiles SET section = '5C' WHERE UPPER(section) = 'C'");

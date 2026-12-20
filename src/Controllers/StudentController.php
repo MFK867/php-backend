@@ -520,25 +520,21 @@ class StudentController {
         $data = json_decode(file_get_contents('php://input'), true) ?? [];
 
         $title = trim($data['project_title'] ?? '');
+        if ($title === '') {
+            $title = 'Untitled Project';
+        }
         $shortDesc = trim($data['short_description'] ?? '');
         $probStmt = trim($data['problem_statement'] ?? '');
         $objectives = trim($data['objectives'] ?? '');
-        $catId = (int)($data['category_id'] ?? 1);
-
-        if (empty($title) || empty($shortDesc) || empty($probStmt) || empty($objectives)) {
-            Response::error("Project title, summary, problem statement, and objectives are required.", 422);
+        $catId = (int)($data['category_id'] ?? 0);
+        if ($catId <= 0) {
+            $catId = (int)($pdo->query("SELECT id FROM project_categories ORDER BY id ASC LIMIT 1")->fetchColumn() ?: 1);
         }
 
         // 2. Team member validation: Max 2 additional members (1 lead + 2 = 3 students total)
         $members = $data['members'] ?? [];
         if (count($members) > 2) {
             Response::error("A project team can have at most 3 students (1 student lead + up to 2 team members).", 422);
-        }
-
-        foreach ($members as $m) {
-            if (!empty($m['student_id_number'])) {
-                Auth::validateRollNumber($m['student_id_number']);
-            }
         }
 
         // 3. Generate Submission Code: PRJ-YYYY-XXX
@@ -665,12 +661,6 @@ class StudentController {
         $members = $data['members'] ?? [];
         if (count($members) > 2) {
             Response::error("A project team can have at most 3 students (1 student lead + up to 2 team members).", 422);
-        }
-
-        foreach ($members as $m) {
-            if (!empty($m['student_id_number'])) {
-                Auth::validateRollNumber($m['student_id_number']);
-            }
         }
 
         // Ensure project_images table exists BEFORE starting transaction
@@ -828,7 +818,7 @@ class StudentController {
             $org = trim($f['organization_name'] ?? '');
             $url = trim($f['application_url'] ?? '');
             $shot = trim($f['screenshot_url'] ?? '');
-            if ($org === '' || $url === '' || $shot === '') {
+            if ($org === '' && $url === '' && $shot === '') {
                 continue;
             }
 
@@ -882,19 +872,19 @@ class StudentController {
     public static function uploadSrs(PDO $pdo, int $id): void {
         $user = Auth::requireAuth($pdo, ['student']);
         self::assertBeforeDeadline($pdo, $user);
-        self::handleFileUpload($pdo, $id, (int)$user['id'], 'srs', ['pdf', 'docx', 'doc']);
+        self::handleFileUpload($pdo, $id, (int)$user['id'], 'srs', []);
     }
 
     public static function uploadCode(PDO $pdo, int $id): void {
         $user = Auth::requireAuth($pdo, ['student']);
         self::assertBeforeDeadline($pdo, $user);
-        self::handleFileUpload($pdo, $id, (int)$user['id'], 'source_code', ['zip', 'rar', '7z', 'tar', 'gz']);
+        self::handleFileUpload($pdo, $id, (int)$user['id'], 'source_code', []);
     }
 
     public static function uploadVideo(PDO $pdo, int $id): void {
         $user = Auth::requireAuth($pdo, ['student']);
         self::assertBeforeDeadline($pdo, $user);
-        self::handleFileUpload($pdo, $id, (int)$user['id'], 'video', ['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v']);
+        self::handleFileUpload($pdo, $id, (int)$user['id'], 'video', []);
     }
 
     private static function handleFileUpload(PDO $pdo, int $projectId, int $userId, string $fileType, array $allowedExts): void {
@@ -930,9 +920,13 @@ class StudentController {
         }
 
         $file = $_FILES['file'];
-        $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+        $rawExt = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+        $ext = preg_replace('/[^a-z0-9]/', '', $rawExt);
+        if ($ext === '') {
+            $ext = 'bin';
+        }
 
-        if (!in_array($ext, $allowedExts, true)) {
+        if (!empty($allowedExts) && !in_array($ext, $allowedExts, true)) {
             Response::error("Invalid file format. Allowed extensions: " . implode(', ', $allowedExts), 422);
         }
 

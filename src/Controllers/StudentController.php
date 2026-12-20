@@ -5,6 +5,123 @@
 
 class StudentController {
     private static bool $imagesTableChecked = false;
+    private static bool $settingsTableChecked = false;
+
+    public const DEFAULT_DEADLINE_ISO = '2026-12-20T23:00:00+05:00';
+
+    public static function ensureSettingsTable(PDO $pdo): void {
+        if (self::$settingsTableChecked) {
+            return;
+        }
+        $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        if ($driver === 'sqlite') {
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS portal_settings (
+                    setting_key TEXT PRIMARY KEY,
+                    setting_value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            ");
+            $pdo->prepare("INSERT OR IGNORE INTO portal_settings (setting_key, setting_value) VALUES (?, ?)")
+                ->execute(['submission_deadline_iso', self::DEFAULT_DEADLINE_ISO]);
+            $pdo->prepare("INSERT OR IGNORE INTO portal_settings (setting_key, setting_value) VALUES (?, ?)")
+                ->execute(['submission_deadline_enabled', '1']);
+        } else {
+            $pdo->exec("
+                CREATE TABLE IF NOT EXISTS `portal_settings` (
+                    `setting_key` VARCHAR(100) PRIMARY KEY,
+                    `setting_value` TEXT NOT NULL,
+                    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            ");
+            $pdo->prepare("INSERT IGNORE INTO portal_settings (setting_key, setting_value) VALUES (?, ?)")
+                ->execute(['submission_deadline_iso', self::DEFAULT_DEADLINE_ISO]);
+            $pdo->prepare("INSERT IGNORE INTO portal_settings (setting_key, setting_value) VALUES (?, ?)")
+                ->execute(['submission_deadline_enabled', '1']);
+        }
+        self::$settingsTableChecked = true;
+    }
+
+    private static function upsertSetting(PDO $pdo, string $key, string $val): void {
+        self::ensureSettingsTable($pdo);
+        $chk = $pdo->prepare("SELECT COUNT(*) FROM portal_settings WHERE setting_key = ?");
+        $chk->execute([$key]);
+        if ((int)$chk->fetchColumn() > 0) {
+            $pdo->prepare("UPDATE portal_settings SET setting_value = ?, updated_at = CURRENT_TIMESTAMP WHERE setting_key = ?")
+                ->execute([$val, $key]);
+        } else {
+            $pdo->prepare("INSERT INTO portal_settings (setting_key, setting_value) VALUES (?, ?)")
+                ->execute([$key, $val]);
+        }
+    }
+
+    public static function getDeadlineInfo(PDO $pdo): array {
+        self::ensureSettingsTable($pdo);
+        $stmt = $pdo->query("SELECT setting_key, setting_value FROM portal_settings WHERE setting_key IN ('submission_deadline_iso', 'submission_deadline_enabled')");
+        $map = [];
+        foreach ($stmt->fetchAll() as $row) {
+            $map[$row['setting_key']] = $row['setting_value'];
+        }
+
+        $deadlineIso = $map['submission_deadline_iso'] ?? self::DEFAULT_DEADLINE_ISO;
+        $enabled = ($map['submission_deadline_enabled'] ?? '1') === '1';
+        $deadlineUnix = strtotime($deadlineIso);
+        if ($deadlineUnix === false) {
+            $deadlineIso = self::DEFAULT_DEADLINE_ISO;
+            $deadlineUnix = strtotime($deadlineIso);
+        }
+
+        $now = time();
+        $secondsRemaining = max(0, $deadlineUnix - $now);
+        $isClosed = $enabled && ($now >= $deadlineUnix);
+
+        return [
+            'deadline_iso'      => $deadlineIso,
+            'deadline_unix'     => $deadlineUnix,
+            'is_enabled'        => $enabled,
+            'is_closed'         => $isClosed,
+            'seconds_remaining' => $secondsRemaining,
+            'server_now_iso'    => gmdate('c', $now),
+            'server_now_unix'   => $now,
+        ];
+    }
+
+    public static function assertBeforeDeadline(PDO $pdo, ?array $user = null): void {
+        if ($user !== null && in_array($user['role'] ?? '', ['teacher', 'admin'], true)) {
+            return;
+        }
+        $info = self::getDeadlineInfo($pdo);
+        if ($info['is_closed']) {
+            Response::error("Submission deadline has passed. Uploads and project modifications are closed.", 403);
+        }
+    }
+
+    public static function getSubmissionDeadline(PDO $pdo): void {
+        Response::json(self::getDeadlineInfo($pdo));
+    }
+
+    public static function updateSubmissionDeadline(PDO $pdo): void {
+        Auth::requireAuth($pdo, ['teacher', 'admin']);
+        $data = json_decode(file_get_contents('php://input'), true) ?? [];
+
+        if (isset($data['deadline_iso'])) {
+            $raw = trim((string)$data['deadline_iso']);
+            $ts = strtotime($raw);
+            if ($ts === false) {
+                Response::error("Invalid deadline date/time format.", 422);
+            }
+            $dt = new DateTime('@' . $ts);
+            $dt->setTimezone(new DateTimeZone('+05:00'));
+            self::upsertSetting($pdo, 'submission_deadline_iso', $dt->format(DateTime::ATOM));
+        }
+
+        if (isset($data['is_enabled'])) {
+            $enabledFlag = ((bool)$data['is_enabled']) ? '1' : '0';
+            self::upsertSetting($pdo, 'submission_deadline_enabled', $enabledFlag);
+        }
+
+        Response::json(self::getDeadlineInfo($pdo));
+    }
 
     public static function ensureProjectImagesTable(PDO $pdo): void {
         if (self::$imagesTableChecked) {
@@ -390,6 +507,7 @@ class StudentController {
 
     public static function createProject(PDO $pdo): void {
         $user = Auth::requireAuth($pdo, ['student']);
+        self::assertBeforeDeadline($pdo, $user);
         $userId = (int)$user['id'];
 
         // 1. One project per student check
@@ -526,6 +644,7 @@ class StudentController {
 
     public static function updateProject(PDO $pdo, int $id): void {
         $user = Auth::requireAuth($pdo, ['student']);
+        self::assertBeforeDeadline($pdo, $user);
         $userId = (int)$user['id'];
 
         $stmt = $pdo->prepare("SELECT * FROM projects WHERE id = ? AND student_owner_id = ?");
@@ -762,16 +881,19 @@ class StudentController {
 
     public static function uploadSrs(PDO $pdo, int $id): void {
         $user = Auth::requireAuth($pdo, ['student']);
+        self::assertBeforeDeadline($pdo, $user);
         self::handleFileUpload($pdo, $id, (int)$user['id'], 'srs', ['pdf', 'docx', 'doc']);
     }
 
     public static function uploadCode(PDO $pdo, int $id): void {
         $user = Auth::requireAuth($pdo, ['student']);
+        self::assertBeforeDeadline($pdo, $user);
         self::handleFileUpload($pdo, $id, (int)$user['id'], 'source_code', ['zip', 'rar', '7z', 'tar', 'gz']);
     }
 
     public static function uploadVideo(PDO $pdo, int $id): void {
         $user = Auth::requireAuth($pdo, ['student']);
+        self::assertBeforeDeadline($pdo, $user);
         self::handleFileUpload($pdo, $id, (int)$user['id'], 'video', ['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v']);
     }
 

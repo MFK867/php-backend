@@ -106,6 +106,9 @@ if ($method === 'GET' && $path === '/categories') {
 if ($method === 'GET' && $path === '/technologies') {
     MetadataController::getTechnologies($pdo);
 }
+if ($method === 'GET' && $path === '/submission-deadline') {
+    StudentController::getSubmissionDeadline($pdo);
+}
 
 // 3. Student Routes
 if ($method === 'GET' && $path === '/student/dashboard') {
@@ -183,6 +186,9 @@ if ($method === 'GET' && $path === '/teacher/students') {
 }
 if ($method === 'POST' && $path === '/admin/reset-database') {
     TeacherController::clearDatabase($pdo);
+}
+if ($method === 'PUT' && $path === '/teacher/submission-deadline') {
+    StudentController::updateSubmissionDeadline($pdo);
 }
 
 // 6. Showcase Directory Routes

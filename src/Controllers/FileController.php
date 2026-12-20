@@ -5,7 +5,8 @@
 
 class FileController {
     public static function uploadTitleImage(PDO $pdo): void {
-        Auth::requireAuth($pdo);
+        $user = Auth::requireAuth($pdo);
+        StudentController::assertBeforeDeadline($pdo, $user);
 
         if (empty($_FILES['file'])) {
             Response::error("No image file provided in request.", 400);

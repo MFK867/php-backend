@@ -7,7 +7,7 @@ class StudentController {
     private static bool $imagesTableChecked = false;
     private static bool $settingsTableChecked = false;
 
-    public const DEFAULT_DEADLINE_ISO = '2026-12-20T23:00:00+05:00';
+    public const DEFAULT_DEADLINE_ISO = '2026-12-21T12:00:00+05:00';
 
     public static function ensureSettingsTable(PDO $pdo): void {
         if (self::$settingsTableChecked) {

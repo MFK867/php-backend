@@ -216,6 +216,13 @@ class StudentController {
         // Ensure active 50-mark rubric exists without removing existing scores
         self::syncFiftyMarkRubric($pdo);
 
+        // Keep evaluator display name synced to Hassan Abbas
+        try {
+            $pdo->exec("UPDATE users SET name = 'Hassan Abbas' WHERE LOWER(email) IN ('hrabbas7777@gmail.com', 'hrabbas7744@gmail.com') OR name = 'H. R. Abbas'");
+        } catch (\Throwable $e) {
+            // Non-blocking
+        }
+
         self::$imagesTableChecked = true;
     }
 
@@ -252,7 +259,7 @@ class StudentController {
         }
     }
 
-    public static function formatProject(array $p, PDO $pdo): array {
+    public static function formatProject(array $p, PDO $pdo, bool $includeMarks = true): array {
         $projectId = (int)$p['id'];
         self::ensureProjectImagesTable($pdo);
 
@@ -388,9 +395,11 @@ class StudentController {
 
         // 7. Evaluation & Rubric Scores
         $stmtEval = $pdo->prepare("
-            SELECT id, total_marks, percentage, overall_grade, overall_feedback, evaluation_status, published_at
-            FROM evaluations
-            WHERE project_id = ?
+            SELECT e.id, e.total_marks, e.percentage, e.overall_grade, e.overall_feedback,
+                   e.evaluation_status, e.published_at, u.name AS evaluator_name
+            FROM evaluations e
+            LEFT JOIN users u ON u.id = e.teacher_id
+            WHERE e.project_id = ?
         ");
         $stmtEval->execute([$projectId]);
         $evaluation = $stmtEval->fetch();
@@ -404,9 +413,29 @@ class StudentController {
                 ORDER BY ec.display_order ASC
             ");
             $stmtScores->execute([(int)$evaluation['id']]);
-            $evaluation['scores'] = $stmtScores->fetchAll();
-            $evaluation['total_marks'] = (float)$evaluation['total_marks'];
-            $evaluation['percentage'] = (float)$evaluation['percentage'];
+            $rawScores = $stmtScores->fetchAll();
+
+            if ($includeMarks) {
+                $evaluation['scores'] = $rawScores;
+                $evaluation['total_marks'] = (float)$evaluation['total_marks'];
+                $evaluation['percentage'] = (float)$evaluation['percentage'];
+            } else {
+                // Hide numerical marks/grade from students while showing evaluator name & remarks
+                $evaluation = [
+                    'id'                => (int)$evaluation['id'],
+                    'evaluator_name'    => 'Hassan Abbas',
+                    'overall_feedback'  => $evaluation['overall_feedback'],
+                    'evaluation_status' => $evaluation['evaluation_status'],
+                    'published_at'      => $evaluation['published_at'],
+                    'scores'            => array_map(static function ($row) {
+                        return [
+                            'criteria_id'   => (int)$row['criteria_id'],
+                            'criteria_name' => $row['criteria_name'],
+                            'comments'      => $row['comments'],
+                        ];
+                    }, $rawScores),
+                ];
+            }
         }
 
         return [
@@ -468,7 +497,7 @@ class StudentController {
             Response::json(null);
         }
 
-        Response::json(self::formatProject($project, $pdo));
+        Response::json(self::formatProject($project, $pdo, false));
     }
 
     public static function getProjects(PDO $pdo): void {
@@ -480,7 +509,7 @@ class StudentController {
 
         $result = [];
         foreach ($projects as $p) {
-            $result[] = self::formatProject($p, $pdo);
+            $result[] = self::formatProject($p, $pdo, false);
         }
 
         Response::json($result);
@@ -502,7 +531,8 @@ class StudentController {
             Response::forbidden("Unauthorized access: You may only view your own submitted project.");
         }
 
-        Response::json(self::formatProject($project, $pdo));
+        $includeMarks = ($user['role'] !== 'student');
+        Response::json(self::formatProject($project, $pdo, $includeMarks));
     }
 
     public static function createProject(PDO $pdo): void {
@@ -631,7 +661,7 @@ class StudentController {
 
             $fetch = $pdo->prepare("SELECT * FROM projects WHERE id = ?");
             $fetch->execute([$projectId]);
-            Response::json(self::formatProject($fetch->fetch(), $pdo));
+            Response::json(self::formatProject($fetch->fetch(), $pdo, false));
         } catch (Exception $e) {
             $pdo->rollBack();
             Response::error("Project creation failed: " . $e->getMessage(), 500);
@@ -740,7 +770,7 @@ class StudentController {
 
             $fetch = $pdo->prepare("SELECT * FROM projects WHERE id = ?");
             $fetch->execute([$id]);
-            Response::json(self::formatProject($fetch->fetch(), $pdo));
+            Response::json(self::formatProject($fetch->fetch(), $pdo, false));
         } catch (Exception $e) {
             $pdo->rollBack();
             Response::error("Project update failed: " . $e->getMessage(), 500);
@@ -996,6 +1026,15 @@ class StudentController {
         $stmt = $pdo->prepare("SELECT * FROM evaluations WHERE project_id = ?");
         $stmt->execute([$id]);
         $eval = $stmt->fetch();
+        if ($eval && $user['role'] === 'student') {
+            $eval = [
+                'id'                => (int)$eval['id'],
+                'evaluator_name'    => 'Hassan Abbas',
+                'overall_feedback'  => $eval['overall_feedback'],
+                'evaluation_status' => $eval['evaluation_status'],
+                'published_at'      => $eval['published_at'],
+            ];
+        }
         Response::json($eval ?: null);
     }
 

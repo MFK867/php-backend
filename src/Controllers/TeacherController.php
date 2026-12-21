@@ -383,7 +383,7 @@ class TeacherController {
                 }
             }
 
-            // Student notification if published
+            // Student notification if published (no numerical marks exposed)
             if ($publish) {
                 $notif = $pdo->prepare("
                     INSERT INTO notifications (user_id, title, message, notification_type, related_project_id)
@@ -391,7 +391,7 @@ class TeacherController {
                 ");
                 $notif->execute([
                     (int)$project['student_owner_id'],
-                    "Your capstone has been evaluated: $totalMarks/$maxTotal marks (Grade: $grade).",
+                    "Your project has been evaluated by Hassan Abbas. Check your workspace for remarks.",
                     $id
                 ]);
             }

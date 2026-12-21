@@ -13,6 +13,8 @@ class AuthController {
             Response::error("Please provide both email address and password.", 422);
         }
 
+        StudentController::ensureProjectImagesTable($pdo);
+
         $stmt = $pdo->prepare("SELECT * FROM users WHERE email = ?");
         $stmt->execute([$email]);
         $user = $stmt->fetch();

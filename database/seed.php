@@ -137,7 +137,7 @@ function seedDatabase(PDO $pdo): void {
             'pass'  => 'FkAdmin@892#zQ!',
         ],
         [
-            'name'  => 'H. R. Abbas',
+            'name'  => 'Hassan Abbas',
             'email' => 'hrabbas7777@gmail.com',
             'pass'  => 'HrAdmin@892#zQ!',
         ],
@@ -145,7 +145,7 @@ function seedDatabase(PDO $pdo): void {
 
     $userCheck = $pdo->prepare("SELECT id FROM users WHERE email = ?");
     $insAdmin  = $pdo->prepare("INSERT INTO users (name, email, password_hash, role, is_active, email_verified_at) VALUES (?, ?, ?, 'admin', 1, CURRENT_TIMESTAMP)");
-    $updAdmin  = $pdo->prepare("UPDATE users SET password_hash = ?, role = 'admin', is_active = 1 WHERE id = ?");
+    $updAdmin  = $pdo->prepare("UPDATE users SET name = ?, password_hash = ?, role = 'admin', is_active = 1 WHERE id = ?");
     $insTp     = $pdo->prepare("INSERT INTO teacher_profiles (user_id, department_id, designation) VALUES (?, ?, ?)");
 
     foreach ($admins as $adm) {
@@ -161,7 +161,7 @@ function seedDatabase(PDO $pdo): void {
             $adminId = (int)$pdo->lastInsertId();
             $insTp->execute([$adminId, $deptMap['DCS'] ?? 1, 'Portal Administrator & Senior Evaluator']);
         } else {
-            $updAdmin->execute([password_hash($adm['pass'], PASSWORD_BCRYPT), $existingId]);
+            $updAdmin->execute([$adm['name'], password_hash($adm['pass'], PASSWORD_BCRYPT), $existingId]);
         }
     }
 

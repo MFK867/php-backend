@@ -8,6 +8,11 @@ class StudentController {
     private static bool $settingsTableChecked = false;
 
     public const DEFAULT_DEADLINE_ISO = '2026-12-21T12:00:00+05:00';
+    public const DEFAULT_SECTION_DEADLINES = [
+        '5A' => '2026-12-21T12:00:00+05:00',
+        '5B' => '2026-12-23T12:00:00+05:00',
+        '5C' => '2026-12-22T11:00:00+05:00',
+    ];
 
     public static function ensureSettingsTable(PDO $pdo): void {
         if (self::$settingsTableChecked) {
@@ -22,10 +27,7 @@ class StudentController {
                     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )
             ");
-            $pdo->prepare("INSERT OR IGNORE INTO portal_settings (setting_key, setting_value) VALUES (?, ?)")
-                ->execute(['submission_deadline_iso', self::DEFAULT_DEADLINE_ISO]);
-            $pdo->prepare("INSERT OR IGNORE INTO portal_settings (setting_key, setting_value) VALUES (?, ?)")
-                ->execute(['submission_deadline_enabled', '1']);
+            $ins = $pdo->prepare("INSERT OR IGNORE INTO portal_settings (setting_key, setting_value) VALUES (?, ?)");
         } else {
             $pdo->exec("
                 CREATE TABLE IF NOT EXISTS `portal_settings` (
@@ -34,11 +36,15 @@ class StudentController {
                     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             ");
-            $pdo->prepare("INSERT IGNORE INTO portal_settings (setting_key, setting_value) VALUES (?, ?)")
-                ->execute(['submission_deadline_iso', self::DEFAULT_DEADLINE_ISO]);
-            $pdo->prepare("INSERT IGNORE INTO portal_settings (setting_key, setting_value) VALUES (?, ?)")
-                ->execute(['submission_deadline_enabled', '1']);
+            $ins = $pdo->prepare("INSERT IGNORE INTO portal_settings (setting_key, setting_value) VALUES (?, ?)");
         }
+
+        $ins->execute(['submission_deadline_iso', self::DEFAULT_DEADLINE_ISO]);
+        $ins->execute(['submission_deadline_enabled', '1']);
+        foreach (self::DEFAULT_SECTION_DEADLINES as $sec => $iso) {
+            $ins->execute(["submission_deadline_{$sec}", $iso]);
+        }
+
         self::$settingsTableChecked = true;
     }
 
@@ -55,19 +61,25 @@ class StudentController {
         }
     }
 
-    public static function getDeadlineInfo(PDO $pdo): array {
+    public static function getDeadlineInfoForSection(PDO $pdo, string $section = '5A'): array {
         self::ensureSettingsTable($pdo);
-        $stmt = $pdo->query("SELECT setting_key, setting_value FROM portal_settings WHERE setting_key IN ('submission_deadline_iso', 'submission_deadline_enabled')");
+        $normSec = Auth::normalizeSection($section);
+        if (!isset(self::DEFAULT_SECTION_DEADLINES[$normSec])) {
+            $normSec = '5A';
+        }
+
+        $stmt = $pdo->query("SELECT setting_key, setting_value FROM portal_settings WHERE setting_key IN ('submission_deadline_iso', 'submission_deadline_enabled', 'submission_deadline_5A', 'submission_deadline_5B', 'submission_deadline_5C')");
         $map = [];
         foreach ($stmt->fetchAll() as $row) {
             $map[$row['setting_key']] = $row['setting_value'];
         }
 
-        $deadlineIso = $map['submission_deadline_iso'] ?? self::DEFAULT_DEADLINE_ISO;
+        $secKey = "submission_deadline_{$normSec}";
+        $deadlineIso = $map[$secKey] ?? self::DEFAULT_SECTION_DEADLINES[$normSec];
         $enabled = ($map['submission_deadline_enabled'] ?? '1') === '1';
         $deadlineUnix = strtotime($deadlineIso);
         if ($deadlineUnix === false) {
-            $deadlineIso = self::DEFAULT_DEADLINE_ISO;
+            $deadlineIso = self::DEFAULT_SECTION_DEADLINES[$normSec];
             $deadlineUnix = strtotime($deadlineIso);
         }
 
@@ -76,6 +88,7 @@ class StudentController {
         $isClosed = $enabled && ($now >= $deadlineUnix);
 
         return [
+            'section'           => $normSec,
             'deadline_iso'      => $deadlineIso,
             'deadline_unix'     => $deadlineUnix,
             'is_enabled'        => $enabled,
@@ -86,23 +99,85 @@ class StudentController {
         ];
     }
 
+    public static function getDeadlineInfo(PDO $pdo): array {
+        return self::getDeadlineInfoForSection($pdo, '5A');
+    }
+
+    public static function studentHasChangesRequested(PDO $pdo, int $studentUserId): bool {
+        $stmt = $pdo->prepare("
+            SELECT pr.review_status, pr.title_status
+            FROM projects p
+            JOIN project_reviews pr ON pr.project_id = p.id
+            WHERE p.student_owner_id = ?
+            LIMIT 1
+        ");
+        $stmt->execute([$studentUserId]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            return false;
+        }
+        $rev = strtolower(trim((string)($row['review_status'] ?? '')));
+        $title = strtolower(trim((string)($row['title_status'] ?? '')));
+        return in_array($rev, ['changes required', 'revision required'], true)
+            || $title === 'revision required';
+    }
+
     public static function assertBeforeDeadline(PDO $pdo, ?array $user = null): void {
         if ($user !== null && in_array($user['role'] ?? '', ['teacher', 'admin'], true)) {
             return;
         }
-        $info = self::getDeadlineInfo($pdo);
+
+        $section = '5A';
+        if ($user !== null && !empty($user['student_profile']['section'])) {
+            $section = (string)$user['student_profile']['section'];
+        }
+
+        $info = self::getDeadlineInfoForSection($pdo, $section);
         if ($info['is_closed']) {
-            Response::error("Submission deadline has passed. Uploads and project modifications are closed.", 403);
+            if ($user !== null && isset($user['id']) && self::studentHasChangesRequested($pdo, (int)$user['id'])) {
+                return;
+            }
+            Response::error("Submission deadline for Section {$info['section']} has passed. Uploads and project modifications are closed.", 403);
         }
     }
 
     public static function getSubmissionDeadline(PDO $pdo): void {
-        Response::json(self::getDeadlineInfo($pdo));
+        $user = Auth::getCurrentUser($pdo);
+
+        // Students strictly receive ONLY their own section's deadline
+        if ($user && ($user['role'] ?? '') === 'student') {
+            $sec = $user['student_profile']['section'] ?? '5A';
+            Response::json(self::getDeadlineInfoForSection($pdo, $sec));
+        }
+
+        // Teachers / Admins receive all three section deadlines
+        if ($user && in_array($user['role'] ?? '', ['teacher', 'admin'], true)) {
+            $sections = [
+                '5A' => self::getDeadlineInfoForSection($pdo, '5A'),
+                '5B' => self::getDeadlineInfoForSection($pdo, '5B'),
+                '5C' => self::getDeadlineInfoForSection($pdo, '5C'),
+            ];
+            $focusSec = Auth::normalizeSection($_GET['section'] ?? '5C');
+            if (!isset($sections[$focusSec])) {
+                $focusSec = '5C';
+            }
+            $payload = $sections[$focusSec];
+            $payload['sections'] = $sections;
+            Response::json($payload);
+        }
+
+        $reqSec = $_GET['section'] ?? '5C';
+        Response::json(self::getDeadlineInfoForSection($pdo, $reqSec));
     }
 
     public static function updateSubmissionDeadline(PDO $pdo): void {
         Auth::requireAuth($pdo, ['teacher', 'admin']);
         $data = json_decode(file_get_contents('php://input'), true) ?? [];
+
+        $section = Auth::normalizeSection((string)($data['section'] ?? '5C'));
+        if (!isset(self::DEFAULT_SECTION_DEADLINES[$section])) {
+            $section = '5C';
+        }
 
         if (isset($data['deadline_iso'])) {
             $raw = trim((string)$data['deadline_iso']);
@@ -112,7 +187,7 @@ class StudentController {
             }
             $dt = new DateTime('@' . $ts);
             $dt->setTimezone(new DateTimeZone('+05:00'));
-            self::upsertSetting($pdo, 'submission_deadline_iso', $dt->format(DateTime::ATOM));
+            self::upsertSetting($pdo, "submission_deadline_{$section}", $dt->format(DateTime::ATOM));
         }
 
         if (isset($data['is_enabled'])) {
@@ -120,7 +195,14 @@ class StudentController {
             self::upsertSetting($pdo, 'submission_deadline_enabled', $enabledFlag);
         }
 
-        Response::json(self::getDeadlineInfo($pdo));
+        $sections = [
+            '5A' => self::getDeadlineInfoForSection($pdo, '5A'),
+            '5B' => self::getDeadlineInfoForSection($pdo, '5B'),
+            '5C' => self::getDeadlineInfoForSection($pdo, '5C'),
+        ];
+        $payload = $sections[$section];
+        $payload['sections'] = $sections;
+        Response::json($payload);
     }
 
     public static function ensureProjectImagesTable(PDO $pdo): void {

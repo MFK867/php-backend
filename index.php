@@ -181,6 +181,9 @@ if ($method === 'GET' && $path === '/teacher/evaluation-criteria') {
 if ($method === 'POST' && preg_match('#^/teacher/projects/(\d+)/evaluate$#', $path, $m)) {
     TeacherController::evaluateProject($pdo, (int)$m[1]);
 }
+if ($method === 'DELETE' && preg_match('#^/teacher/projects/(\d+)$#', $path, $m)) {
+    TeacherController::deleteProject($pdo, (int)$m[1]);
+}
 if ($method === 'GET' && $path === '/teacher/students') {
     TeacherController::getStudents($pdo);
 }

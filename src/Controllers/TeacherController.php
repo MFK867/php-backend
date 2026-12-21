@@ -164,6 +164,11 @@ class TeacherController {
                     ->execute([$teacherId, $decision, $id]);
             }
 
+            // Unlock project automatically when Revision Required is set
+            if ($decision === 'Revision Required') {
+                $pdo->prepare("UPDATE projects SET is_locked = 0 WHERE id = ?")->execute([$id]);
+            }
+
             // History
             $insHist = $pdo->prepare("
                 INSERT INTO title_review_history (project_id, teacher_id, previous_title, submitted_title, decision, reason)
@@ -232,6 +237,11 @@ class TeacherController {
                 VALUES (?, ?, 'Pending Approval', ?, ?, CURRENT_TIMESTAMP)
             ");
             $ins->execute([$id, $teacherId, $status, $comments]);
+        }
+
+        // Unlock project automatically when Changes Required / Revision Required is set
+        if (in_array($status, ['Changes Required', 'Revision Required'], true)) {
+            $pdo->prepare("UPDATE projects SET is_locked = 0 WHERE id = ?")->execute([$id]);
         }
 
         // Notify student
@@ -424,6 +434,36 @@ class TeacherController {
             ORDER BY u.name ASC
         ");
         Response::json($stmt->fetchAll());
+    }
+
+    public static function deleteProject(PDO $pdo, int $id): void {
+        Auth::requireAuth($pdo, ['teacher', 'admin']);
+
+        $stmt = $pdo->prepare("SELECT id, submission_code, project_title, title_image_url, working_image_url FROM projects WHERE id = ?");
+        $stmt->execute([$id]);
+        $project = $stmt->fetch();
+
+        if (!$project) {
+            Response::notFound("Project not found.");
+        }
+
+        // Remove physical uploaded files tied to this project
+        $fStmt = $pdo->prepare("SELECT storage_path FROM project_files WHERE project_id = ?");
+        $fStmt->execute([$id]);
+        foreach ($fStmt->fetchAll() as $fRow) {
+            if (!empty($fRow['storage_path']) && is_file($fRow['storage_path'])) {
+                @unlink($fRow['storage_path']);
+            }
+        }
+
+        $pdo->prepare("DELETE FROM notifications WHERE related_project_id = ?")->execute([$id]);
+        $pdo->prepare("DELETE FROM projects WHERE id = ?")->execute([$id]);
+
+        Response::json([
+            'message'         => "Project {$project['submission_code']} deleted cleanly.",
+            'deleted_id'      => (int)$project['id'],
+            'submission_code' => $project['submission_code'],
+        ]);
     }
 
     public static function clearDatabase(PDO $pdo): void {
